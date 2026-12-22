@@ -415,8 +415,11 @@ impl Labels {
             }
             *self.offsets.get_unchecked_mut(sources.len()) = self.edges.len();
             if self.root_order.len() > 1 {
-                self.root_order.sort_by_key(|&root| {
-                    Reverse(*demands.get_unchecked(usize::try_from(root).unwrap_or(0)))
+                self.root_order.sort_unstable_by_key(|&root| {
+                    (
+                        Reverse(*demands.get_unchecked(usize::try_from(root).unwrap_or(0))),
+                        root,
+                    )
                 });
             }
         }

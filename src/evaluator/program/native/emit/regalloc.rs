@@ -10,6 +10,18 @@ use super::{ArchBackend, FloatPrecision, HwReg, LivenessPlan, ProgramData};
 /// into a free register is preferred over folding it directly from memory.
 const FOLD_REUSE_WINDOW: u32 = 24;
 
+/// Extra next-use distance a resident clean register must exceed before promoting a
+/// hot memory operand into registers when `free_mask == 0`.
+const PROMOTE_CLEAN_MARGIN: u32 = 16;
+
+/// Extra next-use distance a resident dirty register must exceed before promoting a
+/// hot memory operand into registers when `free_mask == 0`.
+const PROMOTE_DIRTY_MARGIN: u32 = 128;
+
+/// Next-use bonus granted to clean registers during Belady eviction so zero-store
+/// evictions are preferred over spilling dirty values.
+const CLEAN_EVICT_BONUS: u32 = 48;
+
 /// Register-file tracker for linear Belady allocation of real scalar and SIMD programs.
 pub struct RealEmitter<'prog, B: ArchBackend> {
     pub backend: &'prog mut B,
@@ -215,12 +227,41 @@ impl<'prog, B: ArchBackend> RealEmitter<'prog, B> {
 
     pub fn can_fold_mem(&self, vm_reg: u32, next_use_after: u32) -> bool {
         let idx = usize::try_from(vm_reg).unwrap_or(usize::MAX);
-        self.backend.supports_mem_operand()
+        if !(self.backend.supports_mem_operand()
             && self.vm_to_hw.get(idx).copied().flatten().is_none()
-            && self.in_memory.get(idx).copied().unwrap_or(false)
-            && (self.remaining_uses.get(idx).copied().unwrap_or(0) <= 1
-                || self.free_mask == 0
-                || next_use_after > self.current_ip.saturating_add(FOLD_REUSE_WINDOW))
+            && self.in_memory.get(idx).copied().unwrap_or(false))
+        {
+            return false;
+        }
+        if self.remaining_uses.get(idx).copied().unwrap_or(0) <= 1
+            || next_use_after > self.current_ip.saturating_add(FOLD_REUSE_WINDOW)
+        {
+            return true;
+        }
+        if self.free_mask == 0 {
+            return !self.has_colder_victim(next_use_after);
+        }
+        false
+    }
+
+    fn has_colder_victim(&self, next_use_after: u32) -> bool {
+        let mut active = self.allocatable_mask & !self.free_mask;
+        while active != 0 {
+            let bit = active.trailing_zeros();
+            active &= active.wrapping_sub(1);
+            let hw_idx = usize::try_from(bit).unwrap_or(0) & 31;
+            let victim_next = self.hw_next.get(hw_idx).copied().unwrap_or(0);
+            let clean = (self.hw_clean & (1_u32 << bit)) != 0;
+            let margin = if clean {
+                PROMOTE_CLEAN_MARGIN
+            } else {
+                PROMOTE_DIRTY_MARGIN
+            };
+            if victim_next > next_use_after.saturating_add(margin) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn pop_use_next(&mut self) -> u32 {
@@ -367,6 +408,7 @@ impl<'prog, B: ArchBackend> RealEmitter<'prog, B> {
         }
         let mut best_bit = candidates.trailing_zeros();
         let mut best_score = 0_u32;
+        let mut has_best = false;
         let mut scan = candidates;
         while scan != 0 {
             let bit = scan.trailing_zeros();
@@ -377,12 +419,13 @@ impl<'prog, B: ArchBackend> RealEmitter<'prog, B> {
                 .copied()
                 .unwrap_or(u32::MAX);
             let clean_bonus = if (self.hw_clean & (1_u32 << bit)) != 0 {
-                16_u32
+                CLEAN_EVICT_BONUS
             } else {
                 0_u32
             };
             let score = next.saturating_add(clean_bonus);
-            if score >= best_score {
+            if !has_best || score > best_score {
+                has_best = true;
                 best_score = score;
                 best_bit = bit;
                 if best_score == u32::MAX {

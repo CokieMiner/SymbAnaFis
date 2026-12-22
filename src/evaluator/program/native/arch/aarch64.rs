@@ -335,8 +335,9 @@ impl ArchBackend for AArch64Backend {
         let ftype = u32::from(matches!(precision, FloatPrecision::F64)) << 22;
         if self.vector {
             // NEON `fmla`/`fmls` accumulate into `acc`: `(±c) ± (a * b)`.
-            // Use `NEON_FMA_SCRATCH` (`v31`) whenever writing `c` into `dst` would clobber `a` or `b`.
-            let acc = if dst != c && (dst == a || dst == b) {
+            // Use `NEON_FMA_SCRATCH` (`v31`) whenever preparing `±c` in `dst` would clobber `a` or `b`.
+            let clobbers_factor = (dst == a || dst == b) && (dst != c || fused.negate_addend);
+            let acc = if clobbers_factor {
                 NEON_FMA_SCRATCH
             } else {
                 dst

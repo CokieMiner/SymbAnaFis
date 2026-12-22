@@ -754,7 +754,10 @@ mod host {
 
     #[test]
     fn aarch64_neon_batch_encoder_emits_aligned_simd_frames() {
-        use super::super::super::native::{AArch64Backend, FloatPrecision, NativeEmitter};
+        use super::super::super::{
+            Fused,
+            native::{AArch64Backend, ArchBackend, FloatPrecision, HwReg, NativeEmitter},
+        };
 
         let context = Context::new().expect("context");
         let x = context.symb("x").expect("x");
@@ -785,6 +788,34 @@ mod host {
         )
         .expect("arm neon f32x4 compile");
         assert_eq!((code32.len() - start32) % 4, 0);
+
+        // AArch64 NEON `a * b - a` aliasing `dst == c == a` must route through `v31` to avoid
+        // clobbering `a` before `fmla`, whereas `a * b + c` with `dst == c` emits one `fmla`.
+        let (mut arm_vec, _) = AArch64Backend::new().into_batch(FloatPrecision::F64);
+        let mut arm_buf = Vec::new();
+        arm_vec.emit_fused(
+            &mut arm_buf,
+            FloatPrecision::F64,
+            Fused {
+                negate_product: false,
+                negate_addend: false,
+            },
+            HwReg(2),
+            [HwReg(0), HwReg(1), HwReg(2)],
+        );
+        assert_eq!(arm_buf.len(), 4); // single `fmla v2.2d, v0.2d, v1.2d`
+        arm_buf.clear();
+        arm_vec.emit_fused(
+            &mut arm_buf,
+            FloatPrecision::F64,
+            Fused {
+                negate_product: false,
+                negate_addend: true,
+            },
+            HwReg(0),
+            [HwReg(0), HwReg(1), HwReg(0)],
+        );
+        assert_eq!(arm_buf.len(), 12); // fneg v31, v0; fmla v31, v0, v1; mov v0, v31
     }
 
     #[test]
@@ -818,6 +849,22 @@ mod host {
             .emit_load(&mut rv_buf, FloatPrecision::F64, HwReg(3), 4096)
             .expect("reloads hi20 after call");
         assert_eq!(rv_buf.len(), 12);
+
+        // Leaf kernels precompute extra 4 KiB page bases so alternating pages emit single `fld`s.
+        let mut rv_leaf = Riscv64Backend::new();
+        rv_leaf.configure_frame(false, 12_288);
+        let mut leaf_buf = Vec::new();
+        rv_leaf
+            .emit_prologue(&mut leaf_buf, 0, false)
+            .expect("leaf prologue");
+        assert_eq!(leaf_buf.len(), 28); // addi a0 + 3 * (lui + add)
+        for offset in [4088_u32, 8192, 12_280, 4096, 8200] {
+            leaf_buf.clear();
+            rv_leaf
+                .emit_load(&mut leaf_buf, FloatPrecision::F64, HwReg(1), offset)
+                .expect("leaf extra-base load");
+            assert_eq!(leaf_buf.len(), 4);
+        }
     }
 
     #[cfg(target_arch = "x86_64")]

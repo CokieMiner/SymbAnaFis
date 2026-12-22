@@ -40,8 +40,12 @@ const SCRATCH2: HwReg = HwReg(14);
 
 #[cfg(target_os = "windows")]
 const LEAF_BASE_GPR: u8 = 1; // rcx
+#[cfg(target_os = "windows")]
+const EXTRA_LEAF_GPRS: [u8; 5] = [2, 8, 9, 10, 11]; // rdx, r8..r11
 #[cfg(not(target_os = "windows"))]
 const LEAF_BASE_GPR: u8 = 7; // rdi
+#[cfg(not(target_os = "windows"))]
+const EXTRA_LEAF_GPRS: [u8; 7] = [6, 2, 1, 8, 9, 10, 11]; // rsi, rdx, rcx, r8..r11
 const CALL_BASE_GPR: u8 = 3; // rbx
 
 pub const FEAT_SSE41: u8 = 1 << 0;
@@ -64,6 +68,8 @@ pub struct X86_64Backend {
     width: VectorWidth,
     base_gpr: u8,
     base_bias: i32,
+    extra_base_count: u8,
+    extra_base_step: u32,
     scratch_mask: Option<(bool, FloatPrecision)>,
     used_scratch_mask: u32,
 }
@@ -92,6 +98,8 @@ impl X86_64Backend {
             width: VectorWidth::Scalar,
             base_gpr: CALL_BASE_GPR,
             base_bias: 0,
+            extra_base_count: 0,
+            extra_base_step: 0,
             scratch_mask: None,
             used_scratch_mask: 0,
         }
@@ -105,6 +113,8 @@ impl X86_64Backend {
             width: VectorWidth::Scalar,
             base_gpr: CALL_BASE_GPR,
             base_bias: 0,
+            extra_base_count: 0,
+            extra_base_step: 0,
             scratch_mask: None,
             used_scratch_mask: 0,
         }
@@ -135,6 +145,69 @@ impl X86_64Backend {
         i32::try_from(i64::from(byte_offset).wrapping_sub(i64::from(self.base_bias)))
             .ok()
             .ok_or(EvalError::ProgramTooLarge)
+    }
+
+    fn fits_disp8(&self, precision: FloatPrecision, rel: i32) -> bool {
+        if i8::try_from(rel).is_ok() {
+            return true;
+        }
+        if (self.features & FEAT_AVX512) != 0 {
+            let scale = self.evex_disp8_scale(precision);
+            return rel.checked_rem(scale) == Some(0)
+                && rel
+                    .checked_div(scale)
+                    .is_some_and(|scaled| i8::try_from(scaled).is_ok());
+        }
+        false
+    }
+
+    fn select_base(
+        &self,
+        precision: FloatPrecision,
+        byte_offset: u32,
+    ) -> Result<(u8, i32), EvalError> {
+        let primary_rel = self.rel_disp(byte_offset)?;
+        if self.extra_base_count == 0
+            || self.extra_base_step == 0
+            || self.fits_disp8(precision, primary_rel)
+        {
+            return Ok((self.base_gpr, primary_rel));
+        }
+        let delta = i64::from(byte_offset).wrapping_sub(i64::from(self.base_bias));
+        let step = i64::from(self.extra_base_step);
+        if delta > 0 {
+            let half = step >> 1;
+            let k = delta.saturating_add(half).checked_div(step).unwrap_or(0);
+            if k >= 1
+                && let Ok(idx) = usize::try_from(k.saturating_sub(1))
+                && idx < usize::from(self.extra_base_count)
+                && let Some(&gpr) = EXTRA_LEAF_GPRS.get(idx)
+                && let Ok(rel) = i32::try_from(delta.wrapping_sub(k.wrapping_mul(step)))
+                && self.fits_disp8(precision, rel)
+            {
+                return Ok((gpr, rel));
+            }
+        }
+        Ok((self.base_gpr, primary_rel))
+    }
+
+    fn emit_extra_leaf_bases(&self, buf: &mut Vec<u8>) {
+        for idx in 0..usize::from(self.extra_base_count) {
+            let Some(&gpr) = EXTRA_LEAF_GPRS.get(idx) else {
+                break;
+            };
+            let step_idx = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+            let Some(disp_u) = step_idx.checked_mul(self.extra_base_step) else {
+                break;
+            };
+            let Ok(disp) = i32::try_from(disp_u) else {
+                break;
+            };
+            let rex = 0x48 | ((gpr >> 3) << 2) | (LEAF_BASE_GPR >> 3);
+            let modrm = 0x80 | ((gpr & 7) << 3) | (LEAF_BASE_GPR & 7);
+            buf.extend_from_slice(&[rex, 0x8D, modrm]);
+            buf.extend_from_slice(&disp.to_le_bytes());
+        }
     }
 
     const fn evex_disp8_scale(&self, precision: FloatPrecision) -> i32 {
@@ -279,9 +352,11 @@ impl X86_64Backend {
         precision: FloatPrecision,
         [pp, map, vex_w, opcode]: [u8; 4],
         [reg, vvvv]: [u8; 2],
+        base_gpr: u8,
         rel_disp: i32,
     ) {
         let r_inv = ((reg >> 3) ^ 1) & 1;
+        let b_inv = ((base_gpr >> 3) ^ 1) & 1;
         let v_inv = (!vvvv) & 0x0F;
         let scale = self.evex_disp8_scale(precision);
         let fits_evex_disp8 = rel_disp.checked_rem(scale) == Some(0)
@@ -298,22 +373,22 @@ impl X86_64Backend {
             let w = u8::from(matches!(precision, FloatPrecision::F64));
             let reg_hi_inv = ((reg >> 4) ^ 1) & 1;
             let vvvv_hi_inv = ((vvvv >> 4) ^ 1) & 1;
-            let p0 = (r_inv << 7) | (1 << 6) | (1 << 5) | (reg_hi_inv << 4) | map;
+            let p0 = (r_inv << 7) | (1 << 6) | (b_inv << 5) | (reg_hi_inv << 4) | map;
             let p1 = (w << 7) | (v_inv << 3) | (1 << 2) | pp;
             let p2 = (self.evex_ll() << 5) | (vvvv_hi_inv << 3);
             buf.extend_from_slice(&[0x62, p0, p1, p2, opcode]);
-            Self::emit_evex_base_disp(buf, reg, self.base_gpr, rel_disp, scale);
+            Self::emit_evex_base_disp(buf, reg, base_gpr, rel_disp, scale);
         } else {
             let l = u8::from(matches!(self.width, VectorWidth::Vec256));
-            if map == VEX_MAP_0F && vex_w == 0 {
+            if map == VEX_MAP_0F && vex_w == 0 && base_gpr < 8 {
                 let byte1 = (r_inv << 7) | (v_inv << 3) | (l << 2) | pp;
                 buf.extend_from_slice(&[0xC5, byte1, opcode]);
             } else {
-                let byte1 = (r_inv << 7) | (1 << 6) | (1 << 5) | map;
+                let byte1 = (r_inv << 7) | (1 << 6) | (b_inv << 5) | map;
                 let byte2 = (vex_w << 7) | (v_inv << 3) | (l << 2) | pp;
                 buf.extend_from_slice(&[0xC4, byte1, byte2, opcode]);
             }
-            Self::emit_base_disp(buf, reg, self.base_gpr, rel_disp);
+            Self::emit_base_disp(buf, reg, base_gpr, rel_disp);
         }
     }
 
@@ -357,6 +432,7 @@ impl X86_64Backend {
         buf: &mut Vec<u8>,
         precision: FloatPrecision,
         dst: u8,
+        base_gpr: u8,
         rel_disp: i32,
         mode: u8,
     ) {
@@ -367,15 +443,17 @@ impl X86_64Backend {
                 precision,
                 [VEX_PP_66, VEX_MAP_0F3A, 0, opcode],
                 [dst, vvvv],
+                base_gpr,
                 rel_disp,
             );
         } else {
             buf.push(0x66);
-            if dst >= 8 {
-                buf.push(0x44);
+            let rex = 0x40 | ((dst >> 3) << 2) | (base_gpr >> 3);
+            if rex != 0x40 {
+                buf.push(rex);
             }
             buf.extend_from_slice(&[0x0F, 0x3A, opcode]);
-            Self::emit_base_disp(buf, dst, self.base_gpr, rel_disp);
+            Self::emit_base_disp(buf, dst, base_gpr, rel_disp);
         }
         buf.push(mode);
     }
@@ -483,8 +561,9 @@ impl X86_64Backend {
             FloatPrecision::F64 => 0xF2,
             FloatPrecision::F32 => 0xF3,
         });
-        if reg >= 8 {
-            buf.push(0x44);
+        let rex = 0x40 | ((reg >> 3) << 2) | (base_gpr >> 3);
+        if rex != 0x40 {
+            buf.push(rex);
         }
         buf.extend_from_slice(&[0x0F, opcode]);
         Self::emit_base_disp(buf, reg, base_gpr, rel_disp);
@@ -513,27 +592,29 @@ impl X86_64Backend {
 
     fn emit_evex_base_disp(buf: &mut Vec<u8>, reg: u8, base_gpr: u8, rel_disp: i32, scale: i32) {
         let reg_bits = (reg & 7) << 3;
+        let rm = base_gpr & 7;
         if rel_disp == 0 {
-            buf.push(reg_bits | base_gpr);
+            buf.push(reg_bits | rm);
         } else if let Some(scaled) = rel_disp.checked_div(scale)
             && rel_disp.checked_rem(scale) == Some(0)
             && let Ok(disp8) = i8::try_from(scaled)
         {
-            buf.extend_from_slice(&[0x40 | reg_bits | base_gpr, disp8.to_le_bytes()[0]]);
+            buf.extend_from_slice(&[0x40 | reg_bits | rm, disp8.to_le_bytes()[0]]);
         } else {
-            buf.push(0x80 | reg_bits | base_gpr);
+            buf.push(0x80 | reg_bits | rm);
             buf.extend_from_slice(&rel_disp.to_le_bytes());
         }
     }
 
     fn emit_base_disp(buf: &mut Vec<u8>, reg: u8, base_gpr: u8, rel_disp: i32) {
         let reg_bits = (reg & 7) << 3;
+        let rm = base_gpr & 7;
         if rel_disp == 0 {
-            buf.push(reg_bits | base_gpr);
+            buf.push(reg_bits | rm);
         } else if let Ok(disp8) = i8::try_from(rel_disp) {
-            buf.extend_from_slice(&[0x40 | reg_bits | base_gpr, disp8.to_le_bytes()[0]]);
+            buf.extend_from_slice(&[0x40 | reg_bits | rm, disp8.to_le_bytes()[0]]);
         } else {
-            buf.push(0x80 | reg_bits | base_gpr);
+            buf.push(0x80 | reg_bits | rm);
             buf.extend_from_slice(&rel_disp.to_le_bytes());
         }
     }
@@ -603,6 +684,25 @@ impl ArchBackend for X86_64Backend {
                 }
             }
         };
+        self.extra_base_count = 0;
+        self.extra_base_step = 0;
+        if !has_calls {
+            let (first_limit, step) = match self.width {
+                VectorWidth::Vec512 => (16_320_u32, 16_384_u32),
+                VectorWidth::Scalar if (self.features & FEAT_AVX512) != 0 => (1_144_u32, 2_048_u32),
+                VectorWidth::Scalar | VectorWidth::Vec256 => (255_u32, 256_u32),
+            };
+            if max_byte_offset > first_limit {
+                let excess = max_byte_offset.saturating_sub(first_limit);
+                let needed = excess
+                    .saturating_sub(1)
+                    .checked_div(step)
+                    .map_or(0, |q| q.saturating_add(1));
+                let cap = u32::try_from(EXTRA_LEAF_GPRS.len()).unwrap_or(0);
+                self.extra_base_count = u8::try_from(needed.min(cap)).unwrap_or(0);
+                self.extra_base_step = step;
+            }
+        }
     }
 
     fn non_destructive_binary(&self) -> bool {
@@ -650,6 +750,7 @@ impl ArchBackend for X86_64Backend {
                     buf.extend_from_slice(&[0x48, 0x81, 0xC1]);
                     buf.extend_from_slice(&self.base_bias.to_le_bytes());
                 }
+                self.emit_extra_leaf_bases(buf);
             }
         }
         #[cfg(not(target_os = "windows"))]
@@ -664,9 +765,12 @@ impl ArchBackend for X86_64Backend {
                     buf.extend_from_slice(&self.base_bias.to_le_bytes());
                 }
                 buf.extend_from_slice(&[0x49, 0x89, 0xF4]);
-            } else if self.base_bias != 0 {
-                buf.extend_from_slice(&[0x48, 0x81, 0xC7]);
-                buf.extend_from_slice(&self.base_bias.to_le_bytes());
+            } else {
+                if self.base_bias != 0 {
+                    buf.extend_from_slice(&[0x48, 0x81, 0xC7]);
+                    buf.extend_from_slice(&self.base_bias.to_le_bytes());
+                }
+                self.emit_extra_leaf_bases(buf);
             }
         }
         Ok(())
@@ -715,7 +819,7 @@ impl ArchBackend for X86_64Backend {
         dst: HwReg,
         byte_offset: u32,
     ) -> Result<(), EvalError> {
-        let rel = self.rel_disp(byte_offset)?;
+        let (base_gpr, rel) = self.select_base(precision, byte_offset)?;
         if (self.features & FEAT_AVX) != 0 {
             let pp = self.fp_pp(precision);
             self.emit_mem(
@@ -723,10 +827,11 @@ impl ArchBackend for X86_64Backend {
                 precision,
                 [pp, VEX_MAP_0F, 0, OP_MOV_LOAD],
                 [dst.0, 0],
+                base_gpr,
                 rel,
             );
         } else {
-            Self::emit_sse_mem(buf, precision, OP_MOV_LOAD, dst.0, self.base_gpr, rel);
+            Self::emit_sse_mem(buf, precision, OP_MOV_LOAD, dst.0, base_gpr, rel);
         }
         Ok(())
     }
@@ -738,7 +843,7 @@ impl ArchBackend for X86_64Backend {
         src: HwReg,
         byte_offset: u32,
     ) -> Result<(), EvalError> {
-        let rel = self.rel_disp(byte_offset)?;
+        let (base_gpr, rel) = self.select_base(precision, byte_offset)?;
         if (self.features & FEAT_AVX) != 0 {
             let pp = self.fp_pp(precision);
             self.emit_mem(
@@ -746,10 +851,11 @@ impl ArchBackend for X86_64Backend {
                 precision,
                 [pp, VEX_MAP_0F, 0, OP_MOV_STORE],
                 [src.0, 0],
+                base_gpr,
                 rel,
             );
         } else {
-            Self::emit_sse_mem(buf, precision, OP_MOV_STORE, src.0, self.base_gpr, rel);
+            Self::emit_sse_mem(buf, precision, OP_MOV_STORE, src.0, base_gpr, rel);
         }
         Ok(())
     }
@@ -821,7 +927,7 @@ impl ArchBackend for X86_64Backend {
         lhs: HwReg,
         rhs_offset: u32,
     ) -> Result<(), EvalError> {
-        let rel = self.rel_disp(rhs_offset)?;
+        let (base_gpr, rel) = self.select_base(precision, rhs_offset)?;
         let opcode = match kind {
             Combine::Add => OP_ADD,
             Combine::Multiply => OP_MUL,
@@ -834,11 +940,12 @@ impl ArchBackend for X86_64Backend {
                 precision,
                 [pp, VEX_MAP_0F, 0, opcode],
                 [dst.0, lhs.0],
+                base_gpr,
                 rel,
             );
         } else {
             self.emit_mov(buf, precision, dst, lhs);
-            Self::emit_sse_mem(buf, precision, opcode, dst.0, self.base_gpr, rel);
+            Self::emit_sse_mem(buf, precision, opcode, dst.0, base_gpr, rel);
         }
         Ok(())
     }
@@ -873,7 +980,7 @@ impl ArchBackend for X86_64Backend {
         lhs: HwReg,
         rhs_offset: u32,
     ) -> Result<(), EvalError> {
-        let rel = self.rel_disp(rhs_offset)?;
+        let (base_gpr, rel) = self.select_base(precision, rhs_offset)?;
         if (self.features & FEAT_AVX) != 0 {
             let pp = self.fp_pp(precision);
             self.emit_mem(
@@ -881,11 +988,12 @@ impl ArchBackend for X86_64Backend {
                 precision,
                 [pp, VEX_MAP_0F, 0, OP_DIV],
                 [dst.0, lhs.0],
+                base_gpr,
                 rel,
             );
         } else {
             self.emit_mov(buf, precision, dst, lhs);
-            Self::emit_sse_mem(buf, precision, OP_DIV, dst.0, self.base_gpr, rel);
+            Self::emit_sse_mem(buf, precision, OP_DIV, dst.0, base_gpr, rel);
         }
         Ok(())
     }
@@ -989,7 +1097,7 @@ impl ArchBackend for X86_64Backend {
                 rhs,
                 addend_offset,
             } => {
-                let rel = self.rel_disp(addend_offset)?;
+                let (base_gpr, rel) = self.select_base(precision, addend_offset)?;
                 let vvvv = if dst == lhs {
                     rhs
                 } else if dst == rhs {
@@ -1003,6 +1111,7 @@ impl ArchBackend for X86_64Backend {
                     precision,
                     [VEX_PP_66, VEX_MAP_0F38, w, base_213],
                     [dst.0, vvvv.0],
+                    base_gpr,
                     rel,
                 );
             }
@@ -1011,7 +1120,7 @@ impl ArchBackend for X86_64Backend {
                 addend,
                 mem_offset,
             } => {
-                let rel = self.rel_disp(mem_offset)?;
+                let (base_gpr, rel) = self.select_base(precision, mem_offset)?;
                 let (opcode, vvvv) = if dst == factor {
                     (base_213.saturating_sub(0x10), addend)
                 } else if dst == addend {
@@ -1025,6 +1134,7 @@ impl ArchBackend for X86_64Backend {
                     precision,
                     [VEX_PP_66, VEX_MAP_0F38, w, opcode],
                     [dst.0, vvvv.0],
+                    base_gpr,
                     rel,
                 );
             }
@@ -1110,7 +1220,7 @@ impl ArchBackend for X86_64Backend {
         dst: HwReg,
         src_offset: u32,
     ) -> Result<(), EvalError> {
-        let rel = self.rel_disp(src_offset)?;
+        let (base_gpr, rel) = self.select_base(precision, src_offset)?;
         match op {
             InlineUnary::Sqrt => {
                 if (self.features & FEAT_AVX) != 0 {
@@ -1125,15 +1235,16 @@ impl ArchBackend for X86_64Backend {
                         precision,
                         [pp, VEX_MAP_0F, 0, OP_SQRT],
                         [dst.0, vvvv],
+                        base_gpr,
                         rel,
                     );
                 } else {
-                    Self::emit_sse_mem(buf, precision, OP_SQRT, dst.0, self.base_gpr, rel);
+                    Self::emit_sse_mem(buf, precision, OP_SQRT, dst.0, base_gpr, rel);
                 }
             }
-            InlineUnary::Floor => self.emit_round_mem(buf, precision, dst.0, rel, 0x09),
-            InlineUnary::Ceil => self.emit_round_mem(buf, precision, dst.0, rel, 0x0A),
-            InlineUnary::Trunc => self.emit_round_mem(buf, precision, dst.0, rel, 0x0B),
+            InlineUnary::Floor => self.emit_round_mem(buf, precision, dst.0, base_gpr, rel, 0x09),
+            InlineUnary::Ceil => self.emit_round_mem(buf, precision, dst.0, base_gpr, rel, 0x0A),
+            InlineUnary::Trunc => self.emit_round_mem(buf, precision, dst.0, base_gpr, rel, 0x0B),
             InlineUnary::Abs | InlineUnary::Round => return Err(EvalError::InvalidProgram),
         }
         Ok(())

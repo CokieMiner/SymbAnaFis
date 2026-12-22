@@ -312,7 +312,11 @@ impl<Value: EvaluationValue> ProgramData<Value> {
         (execute_fused, operate_fused, "vector", true);
     }
 
-    #[inline]
+    #[expect(
+        clippy::inline_always,
+        reason = "must inline into target_feature-specialized dispatch tiers so SIMD/FMA instructions are emitted"
+    )]
+    #[inline(always)]
     fn execute_inner<const LANES: usize, const FUSED: bool>(
         &self,
         registers: &mut [[Value; LANES]],
@@ -390,7 +394,11 @@ impl<Value: EvaluationValue> ProgramData<Value> {
         }
     }
 
-    #[inline]
+    #[expect(
+        clippy::inline_always,
+        reason = "must inline into target_feature-specialized cold handlers so SIMD/FMA instructions are emitted"
+    )]
+    #[inline(always)]
     unsafe fn operate_inner<const LANES: usize>(
         instruction: &Instruction,
         registers: &mut [[Value; LANES]],

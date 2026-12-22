@@ -8,6 +8,7 @@ use super::{ArchBackend, Combine, FloatPrecision, Fused, HwReg, InlineUnary};
 
 const CALLEE_FPREGS: [u8; 12] = [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
 const LEAF_BASE_GPR: u8 = 10; // a0 (x10)
+const EXTRA_LEAF_GPRS: [u8; 7] = [6, 7, 11, 12, 13, 14, 15]; // t1, t2, a1..a5
 const CALL_BASE_GPR: u8 = 8; // s0 (x8)
 const LARGE_BASE_BIAS: i32 = 2040;
 
@@ -16,6 +17,7 @@ const LARGE_BASE_BIAS: i32 = 2040;
 pub struct Riscv64Backend {
     base_gpr: u8,
     base_bias: i32,
+    extra_base_count: u8,
     cached_hi20: Option<i32>,
 }
 
@@ -25,7 +27,24 @@ impl Riscv64Backend {
         Self {
             base_gpr: CALL_BASE_GPR,
             base_bias: 0,
+            extra_base_count: 0,
             cached_hi20: None,
+        }
+    }
+
+    fn emit_extra_leaf_bases(&self, buf: &mut Vec<u8>) {
+        for idx in 0..usize::from(self.extra_base_count) {
+            let Some(&gpr) = EXTRA_LEAF_GPRS.get(idx) else {
+                break;
+            };
+            let page = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+            let lui = (page << 12) | (u32::from(gpr) << 7) | 0x37;
+            let add = (u32::from(gpr) << 20)
+                | (u32::from(LEAF_BASE_GPR) << 15)
+                | (u32::from(gpr) << 7)
+                | 0x33;
+            buf.extend_from_slice(&lui.to_le_bytes());
+            buf.extend_from_slice(&add.to_le_bytes());
         }
     }
 
@@ -44,6 +63,13 @@ impl Riscv64Backend {
         } else {
             let hi20 = off.wrapping_add(0x800) >> 12;
             let lo12 = off.wrapping_sub(hi20 << 12);
+            if hi20 >= 1
+                && let Ok(idx) = usize::try_from(hi20.saturating_sub(1))
+                && idx < usize::from(self.extra_base_count)
+                && let Some(&gpr) = EXTRA_LEAF_GPRS.get(idx)
+            {
+                return Ok((gpr, lo12));
+            }
             if self.cached_hi20 != Some(hi20) {
                 let hi_u = u32::from_le_bytes(hi20.to_le_bytes()) & 0x000F_FFFF;
                 let lui = (hi_u << 12) | (5_u32 << 7) | 0x37;
@@ -143,6 +169,16 @@ impl ArchBackend for Riscv64Backend {
         } else {
             0
         };
+        self.extra_base_count = 0;
+        if !has_calls && max_byte_offset >= 4088 {
+            let excess = max_byte_offset.saturating_sub(4087);
+            let needed = excess
+                .saturating_sub(1)
+                .checked_div(4096)
+                .map_or(0, |q| q.saturating_add(1));
+            let cap = u32::try_from(EXTRA_LEAF_GPRS.len()).unwrap_or(0);
+            self.extra_base_count = u8::try_from(needed.min(cap)).unwrap_or(0);
+        }
         self.cached_hi20 = None;
     }
 
@@ -169,6 +205,7 @@ impl ArchBackend for Riscv64Backend {
             if self.base_bias != 0 {
                 Self::emit_i(buf, 0x13, LEAF_BASE_GPR, 0, LEAF_BASE_GPR, self.base_bias);
             }
+            self.emit_extra_leaf_bases(buf);
             return Ok(());
         }
         Self::emit_i(buf, 0x13, 2, 0, 2, -128);

@@ -238,6 +238,12 @@ impl<B: ArchBackend> RealEmitter<'_, B> {
             self.load_ternary_inputs([a, b, c], [next_a, next_b, next_c])?;
         let pref = if self.backend.non_destructive_fused() {
             self.result_hint | in_mask
+        } else if self.backend.has_hardware_fma() {
+            if !fused.negate_addend || (c != a && c != b) {
+                hw_c.bit()
+            } else {
+                0
+            }
         } else if a != c {
             hw_a.bit()
         } else if b != c && self.backend.non_destructive_binary() {
