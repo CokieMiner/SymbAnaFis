@@ -13,4 +13,4 @@ path = "rust/symbolica_comparison.rs"
 [dependencies]
 symb_anafis = { path = "../..", features = ["std", "native_jit"] }
 dotenvy = "0.15.7"
-symbolica = "3.0.2"
+symbolica = "3.1"
