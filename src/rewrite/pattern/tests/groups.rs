@@ -289,7 +289,7 @@ proptest! {
         let output = context.register_function("output", UserFunction::new(1..=1)).expect("unbound function");
         let capture = Pattern::capture("a", None);
         let rule = RewriteRule::new(capture.sqrt(), Pattern::apply(output.clone(), vec![capture]).expect("unary template")).expect("bound capture");
-        let input = x.pow(Number::from_rational(RationalType::new(copies, 2)));
+        let input = x.pow(Number::from_rational(RationalType::new(copies, 2).expect("valid rational")));
         let expected = if copies == 2 { input.clone() } else { output.call(vec![x.into()]).expect("unary call").pow(copies) };
         prop_assert_eq!(rule.apply_all(&input, usize::MAX, None), Ok(expected));
     }
@@ -301,11 +301,11 @@ proptest! {
         let output = context.register_function("output", UserFunction::new(1..=1)).expect("unbound function");
         let capture = Pattern::capture("a", None);
         let numerator = if inverse { -2 } else { 2 };
-        let rule = RewriteRule::new(capture.pow(Expr::number(Number::from_rational(RationalType::new(numerator, 3)))), Pattern::apply(output.clone(), vec![capture]).expect("unary template")).expect("bound capture");
+        let rule = RewriteRule::new(capture.pow(Expr::number(Number::from_rational(RationalType::new(numerator, 3).expect("valid rational")))), Pattern::apply(output.clone(), vec![capture]).expect("unary template")).expect("bound capture");
         let total = copies.saturating_mul(2).saturating_add(remainder);
-        let input = x.pow(Number::from_rational(RationalType::new(if inverse { total.saturating_neg() } else { total }, 3)));
+        let input = x.pow(Number::from_rational(RationalType::new(if inverse { total.saturating_neg() } else { total }, 3).expect("valid rational")));
         let replacement = output.call(vec![x.into()]).expect("unary call").pow(copies);
-        let residual = x.pow(Number::from_rational(RationalType::new(remainder, 3)));
+        let residual = x.pow(Number::from_rational(RationalType::new(remainder, 3).expect("valid rational")));
         let expected = if remainder == 0 { replacement } else if inverse { Div::div(replacement, residual) } else { Mul::mul(replacement, residual) };
         prop_assert_eq!(rule.apply_all(&input, usize::MAX, None), Ok(expected));
     }
@@ -317,7 +317,7 @@ proptest! {
         let output = context.register_function("output", UserFunction::new(1..=1)).expect("unbound function");
         let capture = Pattern::capture("a", None);
         let rule = RewriteRule::new(capture.pow(2), Pattern::apply(output.clone(), vec![capture]).expect("unary template")).expect("bound capture");
-        let input = x.pow(Number::from_rational(RationalType::new(exponent, 2)));
+        let input = x.pow(Number::from_rational(RationalType::new(exponent, 2).expect("valid rational")));
         let copies = exponent.checked_div(4).expect("constant divisor");
         let remainder = exponent.checked_rem(4).expect("constant divisor");
         let mut factors = vec![];
@@ -340,9 +340,9 @@ proptest! {
         let context = Context::new()?;
         let x = context.symb("x")?;
         let capture = Pattern::capture("a", None);
-        let pattern = capture.pow(Expr::number(Number::from_rational(RationalType::new(2, 3))));
+        let pattern = capture.pow(Expr::number(Number::from_rational(RationalType::new(2, 3).expect("valid rational"))));
         let rule = RewriteRule::new(pattern.clone(), pattern).expect("bound capture");
-        let input = x.pow(Number::from_rational(RationalType::new(copies.saturating_mul(2).saturating_add(remainder), 3)));
+        let input = x.pow(Number::from_rational(RationalType::new(copies.saturating_mul(2).saturating_add(remainder), 3).expect("valid rational")));
         let rewritten = rule.apply_all(&input, usize::MAX, None).expect("unbounded search");
         let value = Expr::number(Number::from_complex(Number::from_float(f64::from(real)), Number::from_float(f64::from(if lower { imaginary.saturating_neg() } else { imaginary }))));
         let point = Substitution::new(x.into(), value);
@@ -398,7 +398,9 @@ fn normalized_roots_supply_exact_rational_groups_without_peeling_fractional_base
     let u = context.symb("u").expect("symbol allocation");
     let capture = Pattern::capture("a", None);
     let rule = RewriteRule::new(
-        capture.pow(Expr::number(Number::from_rational(RationalType::new(1, 3)))),
+        capture.pow(Expr::number(Number::from_rational(
+            RationalType::new(1, 3).expect("valid rational"),
+        ))),
         Pattern::exact(u),
     )
     .expect("literal replacement");
@@ -406,12 +408,16 @@ fn normalized_roots_supply_exact_rational_groups_without_peeling_fractional_base
         rule.apply_all(&x.sqrt(), usize::MAX, None),
         Ok(Mul::mul(
             u,
-            x.pow(Number::from_rational(RationalType::new(1, 6)))
+            x.pow(Number::from_rational(
+                RationalType::new(1, 6).expect("valid rational"),
+            ))
         ))
     );
     let branch =
         RewriteRule::new(capture.pow(2).sqrt(), Pattern::exact(u)).expect("literal replacement");
-    let input = x.pow(Number::from_rational(RationalType::new(3, 2)));
+    let input = x.pow(Number::from_rational(
+        RationalType::new(3, 2).expect("valid rational"),
+    ));
     assert_eq!(branch.apply_all(&input, usize::MAX, None), Ok(input));
 }
 
@@ -424,11 +430,15 @@ fn one_candidate_handles_the_largest_rational_multiplicity() {
         .expect("unbound function");
     let capture = Pattern::capture("a", None);
     let rule = RewriteRule::new(
-        capture.pow(Expr::number(Number::from_rational(RationalType::new(1, 3)))),
+        capture.pow(Expr::number(Number::from_rational(
+            RationalType::new(1, 3).expect("valid rational"),
+        ))),
         Pattern::apply(output.clone(), vec![capture]).expect("unary template"),
     )
     .expect("bound capture");
-    let input = x.pow(Number::from_rational(RationalType::new(i64::MAX, 3)));
+    let input = x.pow(Number::from_rational(
+        RationalType::new(i64::MAX, 3).expect("valid rational"),
+    ));
     let expected = output
         .call(vec![x.into()])
         .expect("unary call")

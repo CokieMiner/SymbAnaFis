@@ -125,10 +125,14 @@ impl Modular {
         if stride <= 1 {
             return Ok(Some((common, left_co, right_co)));
         }
-        let inflate = |powers: &Monomial| powers.scale(stride, work).ok();
-        Ok(common
-            .mapped(inflate)
-            .and_then(|gcd| Some((gcd, left_co.mapped(inflate)?, right_co.mapped(inflate)?))))
+        let mut inflate = |powers: &Monomial| powers.scale(stride, work).ok();
+        Ok(common.mapped(&mut inflate).and_then(|gcd| {
+            Some((
+                gcd,
+                left_co.mapped(&mut inflate)?,
+                right_co.mapped(&mut inflate)?,
+            ))
+        }))
     }
 
     /// Order the variables, reconstruct the GCD of the deflated pair, and map
@@ -153,7 +157,7 @@ impl Modular {
         let permuted_pair = if is_identity {
             None
         } else {
-            let permute = |powers: &Monomial| {
+            let mut permute = |powers: &Monomial| {
                 Some(Monomial::from_fn(dimensions, |position| {
                     order
                         .get(position)
@@ -161,7 +165,7 @@ impl Modular {
                 }))
             };
             let (Some(left_permuted), Some(right_permuted)) =
-                (left.mapped(permute), right.mapped(permute))
+                (left.mapped(&mut permute), right.mapped(&mut permute))
             else {
                 return Ok(None);
             };
@@ -201,7 +205,7 @@ impl Modular {
             }
         }
         // Undo the permutation, then the deflation.
-        let restore = |powers: &Monomial| {
+        let mut restore = |powers: &Monomial| {
             let mut valid = true;
             let restored = Monomial::from_fn(dimensions, |variable| {
                 let power = positions
@@ -216,9 +220,9 @@ impl Modular {
             valid.then_some(restored)
         };
         let (Some(restored), Some(left_restored), Some(right_restored)) = (
-            common.mapped(restore),
-            left_cofactor.mapped(restore),
-            right_cofactor.mapped(restore),
+            common.mapped(&mut restore),
+            left_cofactor.mapped(&mut restore),
+            right_cofactor.mapped(&mut restore),
         ) else {
             return Ok(None);
         };
@@ -259,7 +263,12 @@ impl Modular {
             (terms > 1, bound.saturating_add(terms), variable)
         });
         essential.retain(|&variable| Some(variable) != main);
-        essential.sort_by_key(|&variable| Reverse(bounds.get(variable).copied().unwrap_or(0)));
+        essential.sort_unstable_by_key(|&variable| {
+            (
+                Reverse(bounds.get(variable).copied().unwrap_or(0)),
+                variable,
+            )
+        });
         main.into_iter()
             .chain(essential)
             .chain((0..bounds.len()).filter(|&variable| bounds.get(variable) == Some(&0)))

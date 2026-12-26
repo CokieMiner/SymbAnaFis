@@ -8,7 +8,7 @@
     reason = "the literal prefix and its compaction indices are bounded by the operand slice length, so indexing needs no bounds check"
 )]
 
-use core::slice::from_ref;
+use core::{ptr::swap_nonoverlapping, slice::from_ref};
 
 use alloc::{vec, vec::Vec};
 
@@ -152,11 +152,13 @@ impl Node {
                     .is_none_or(|value| !value.value().is_finite())
             {
                 let unit = NumericValue::new(Number::one());
-                let mut coefficients = [
-                    Self::coefficient_parts(first).0.unwrap_or(&unit),
-                    Self::coefficient_parts(second).0.unwrap_or(&unit),
-                ];
-                coefficients.sort_unstable_by(|left, right| left.compare(right));
+                let left = Self::coefficient_parts(first).0.unwrap_or(&unit);
+                let right = Self::coefficient_parts(second).0.unwrap_or(&unit);
+                let coefficients = if left.compare(right).is_gt() {
+                    [right, left]
+                } else {
+                    [left, right]
+                };
                 if let Some(value) = Self::finite_fold(coefficients.into_iter(), true) {
                     let mut collected = Vec::with_capacity(first_factors.len().saturating_add(1));
                     collected.push(Expr::number(value));
@@ -447,7 +449,12 @@ impl Node {
                 .is_none_or(|value| !value.value().is_finite());
             if keep {
                 if write != read {
-                    literals.swap(write, read);
+                    // SAFETY: `write < read < literals.len()`, so both pointers
+                    // address distinct, aligned, initialized elements of `literals`.
+                    unsafe {
+                        let base = literals.as_mut_ptr();
+                        swap_nonoverlapping(base.add(write), base.add(read), 1);
+                    }
                 }
                 // `write <= read < literals.len() <= usize::MAX`.
                 write = write.saturating_add(1);
@@ -576,7 +583,11 @@ impl Node {
                 }
             }
         }
-        buckets.sort_unstable_by(NumericValue::compare);
-        buckets.into_iter().map(NumericValue::into_value).collect()
+        let mut ordered: Vec<&NumericValue> = buckets.iter().collect();
+        ordered.sort_unstable();
+        ordered
+            .into_iter()
+            .map(|value| value.value().clone())
+            .collect()
     }
 }

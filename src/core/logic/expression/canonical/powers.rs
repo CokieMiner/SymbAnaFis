@@ -118,8 +118,8 @@ impl Node {
             while let Some((_, next)) = ordered.next_if(|(next, _)| *next == base) {
                 total = Some(
                     total
-                        .unwrap_or_else(|| Some(ratio(power)))
-                        .and_then(|sum: RationalType| sum.checked_add(&ratio(next))),
+                        .unwrap_or_else(|| ratio(power))
+                        .and_then(|sum: RationalType| sum.checked_add(&ratio(next)?)),
                 );
             }
             if let Some(Some(collected_power)) = total {
@@ -192,10 +192,9 @@ impl Node {
                     Self::Function { name, args } => {
                         if *name == BuiltinFunction::Sqrt.function()
                             && let [inner] = args.as_slice()
+                            && let Some(power) = RationalType::from_parts(count, 2)
                         {
-                            exponent = Expr::number(Number::from_rational(
-                                RationalType::from_parts(count, 2),
-                            ));
+                            exponent = Expr::number(Number::from_rational(power));
                             base = inner.clone();
                             continue;
                         }
@@ -207,10 +206,9 @@ impl Node {
                         if let Some((numerator, denominator)) = previous.exact_ratio()
                             && numerator > 0
                             && let Some(combined) = count.checked_mul(numerator)
+                            && let Some(power) = RationalType::from_parts(combined, denominator)
                         {
-                            exponent = Expr::number(Number::from_rational(
-                                RationalType::from_parts(combined, denominator),
-                            ));
+                            exponent = Expr::number(Number::from_rational(power));
                             base = inner.clone();
                             continue;
                         }
@@ -352,7 +350,7 @@ impl Node {
                 Expr::number(Number::from_rational(RationalType::from_parts(
                     fractional_numerator,
                     denominator,
-                ))),
+                )?)),
             );
             return Some(Expr::product(vec![Expr::number(whole), fractional]));
         }
@@ -380,7 +378,7 @@ impl Node {
             Expr::number(Number::from_rational(RationalType::from_parts(
                 rest_numerator,
                 rest_denominator,
-            ))),
+            )?)),
         );
         Some(Expr::product(vec![Expr::number(root), fractional]))
     }
@@ -423,15 +421,17 @@ impl Node {
             }
             return numerator.checked_neg().map_or_else(
                 || {
-                    let root = (denominator != 1).then(|| {
-                        Self::normalize_power(
+                    let root = if denominator == 1 {
+                        None
+                    } else {
+                        Some(Self::normalize_power(
                             base.clone(),
                             Expr::number(Number::from_rational(RationalType::from_parts(
                                 1,
                                 denominator,
-                            ))),
-                        )
-                    });
+                            )?)),
+                        ))
+                    };
                     Some(Self::integer_power(
                         root.as_ref().unwrap_or(base),
                         i128::from(numerator).saturating_neg(),
@@ -443,7 +443,7 @@ impl Node {
                         Expr::number(Number::from_rational(RationalType::from_parts(
                             magnitude,
                             denominator,
-                        ))),
+                        )?)),
                     ))
                 },
             );

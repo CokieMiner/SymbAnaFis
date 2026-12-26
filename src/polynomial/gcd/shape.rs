@@ -81,6 +81,7 @@ impl Shape {
 
     /// The GCD of two polynomials of `level` on this support, up to a scalar,
     /// by sparse interpolation in positions `1..level`.
+    #[inline(never)]
     pub fn interpolate(
         &self,
         field: PrimeField,
@@ -165,6 +166,7 @@ impl Shape {
 
     /// The image with this support from the sampled group series: `group_rows[g]`
     /// holds the `count` sampled values of group `g` at $\beta^{1}, \ldots, \beta^{\text{count}}$.
+    #[inline(never)]
     pub fn solve(
         &self,
         field: PrimeField,
@@ -313,21 +315,27 @@ impl Shape {
         let mut matrix = Self::scale_matrix(field, count, group_rows, nodes, masters)?;
         for column in 1..count {
             let pivot = column.checked_sub(1)?;
-            let found = matrix
-                .chunks_exact(count)
-                .enumerate()
-                .skip(pivot)
-                .find(|(_, eq)| eq.get(column).is_some_and(|v| *v != Residue::ZERO))
-                .map(|(index, _)| index)?;
-            let (_, tail_flat) = matrix.split_at_mut(pivot.checked_mul(count)?);
-            if found > pivot {
-                let offset = found.saturating_sub(pivot).checked_mul(count)?;
-                let (first_part, second_part) = tail_flat.split_at_mut(offset);
+            let (_, tail_flat) = matrix.split_at_mut_checked(pivot.checked_mul(count)?)?;
+            let found_rel = {
+                let mut scan: &[Residue] = tail_flat;
+                let mut rel = 0_usize;
+                loop {
+                    let (row, rest) = scan.split_at_checked(count)?;
+                    if row.get(column).is_some_and(|v| *v != Residue::ZERO) {
+                        break rel;
+                    }
+                    scan = rest;
+                    rel = rel.saturating_add(1);
+                }
+            };
+            if found_rel > 0 {
+                let offset = found_rel.checked_mul(count)?;
+                let (first_part, second_part) = tail_flat.split_at_mut_checked(offset)?;
                 first_part
                     .get_mut(..count)?
                     .swap_with_slice(second_part.get_mut(..count)?);
             }
-            let (pivot_row, below_flat) = tail_flat.split_at_mut(count);
+            let (pivot_row, below_flat) = tail_flat.split_at_mut_checked(count)?;
             let pivot_entry = *pivot_row.get(column)?;
             if pivot_entry != Residue::ONE {
                 let inverse = field.inv(pivot_entry)?;
@@ -338,13 +346,15 @@ impl Shape {
             }
             let constant = *pivot_row.first()?;
             let tail = pivot_row.get(column..)?;
-            for equation in below_flat.chunks_exact_mut(count) {
+            let mut remaining = below_flat;
+            while let Some((equation, rest)) = remaining.split_at_mut_checked(count) {
                 let factor = *equation.get(column)?;
                 if factor != Residue::ZERO {
                     let slot = equation.first_mut()?;
                     *slot = field.sub(*slot, field.mul(constant, factor));
                     field.mul_sub(equation.get_mut(column..)?, tail, factor);
                 }
+                remaining = rest;
             }
         }
         Self::back_substitute(field, count, &matrix)
@@ -388,12 +398,12 @@ impl Shape {
         matrix: &[Residue],
     ) -> Option<Vec<Residue>> {
         let solved = count.saturating_sub(1);
-        if matrix
-            .chunks_exact(count)
-            .skip(solved)
-            .any(|eq| eq.first().is_some_and(|v| *v != Residue::ZERO))
-        {
-            return None;
+        let mut extra = matrix.get(solved.checked_mul(count)?..).unwrap_or_default();
+        while let Some((eq, rest)) = extra.split_at_checked(count) {
+            if eq.first().is_some_and(|v| *v != Residue::ZERO) {
+                return None;
+            }
+            extra = rest;
         }
         let mut scales = vec![Residue::ZERO; count];
         if let Some(first) = scales.first_mut() {

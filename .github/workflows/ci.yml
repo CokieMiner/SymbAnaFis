@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, audit, clippy, tests, docs)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: SymbAnaFis
+      - uses: ./SymbAnaFis/.github/actions/workspace
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt -p symb_anafis -p symb_anafis_python --check
+
+      - name: Repository audit
+        run: python3 SymbAnaFis/tools/audit.py
+
+      - name: Clippy (all targets, all features)
+        run: cargo clippy -p symb_anafis --all-targets --all-features -- -D warnings
+
+      - name: Clippy (no_std)
+        run: cargo clippy -p symb_anafis --lib --no-default-features -- -D warnings
+
+      - name: Check wasm32 no_std target
+        run: cargo check -p symb_anafis --lib --no-default-features --target wasm32-unknown-unknown
+
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p symb_anafis --all-features
+
+      - name: Unit and integration tests
+        run: |
+          cargo test -p symb_anafis --all-targets --all-features
+          cargo test -p symb_anafis --doc --all-features
+
+  python:
+    name: Python bindings (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-latest, windows-latest]
+        python-version: ["3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: SymbAnaFis
+      - uses: ./SymbAnaFis/.github/actions/workspace
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy Python bindings
+        run: cargo clippy -p symb_anafis_python --all-targets -- -D warnings
+
+      - name: Build and test (without NumPy)
+        working-directory: SymbAnaFis
+        run: |
+          python -m pip install --upgrade pip maturin
+          maturin develop --release
+          python -m unittest discover -s python/tests -v
+
+      - name: Test with NumPy
+        working-directory: SymbAnaFis
+        run: |
+          python -m pip install numpy
+          python -m unittest discover -s python/tests -v

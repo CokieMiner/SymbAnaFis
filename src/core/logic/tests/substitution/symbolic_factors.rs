@@ -34,7 +34,7 @@ proptest! {
         prop_assert!(result.contains_symbol(z));
         prop_assert_eq!(result.contains_symbol(y), !depends_on_base);
 
-        let half = Expr::number(Number::from_rational(RationalType::new(1, 2)));
+        let half = Expr::number(Number::from_rational(RationalType::new(1, 2).expect("valid rational")));
         let expected_argument = if depends_on_base { Mul::mul(&half, u) } else { y.into() };
         let expected_factor = f.call(vec![expected_argument, z.into()]).expect("f is binary");
         let coefficient = Div::div(Number::one(), Number::from_int(2).pow(&Number::from_int(exponent)));
@@ -65,7 +65,7 @@ proptest! {
         let x = context.symb("x")?;
         let y = context.symb("y")?;
         let u = context.symb("u")?;
-        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2))), u);
+        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2).expect("valid rational"))), u);
         let factor = Expr::sum(vec![x.sin(), x.cos(), y.into()]);
         let input = Mul::mul(factor.pow(repetitions), x);
         let expected_factor = Expr::sum(vec![replacement.sin(), replacement.cos(), y.into()]);
@@ -87,8 +87,8 @@ proptest! {
         let x = context.symb("x")?;
         let u = context.symb("u")?;
         let source = Mul::mul(Expr::number(2), x);
-        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2))), u);
-        let exponent = Expr::number(Number::from_rational(RationalType::new(numerator, denominator)));
+        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2).expect("valid rational"))), u);
+        let exponent = Expr::number(Number::from_rational(RationalType::new(numerator, denominator).expect("valid rational")));
         let input = x.pow(&exponent);
         let expected = replacement.pow(exponent);
         let substitution = Substitution::new(source.clone(), u.into());
@@ -104,7 +104,7 @@ proptest! {
         let context = Context::new()?;
         let x = context.symb("x")?;
         let u = context.symb("u")?;
-        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2))), u);
+        let replacement = Mul::mul(Expr::number(Number::from_rational(RationalType::new(1, 2).expect("valid rational"))), u);
         let input = Expr::sum(vec![Div::div(Expr::number(1), x.pow(degree)), x.sqrt(), x.cbrt()]);
         let scale = Expr::number(Div::div(Number::one(), Number::from_int(2).pow(&Number::from_int(degree))));
         let expected = Expr::sum(vec![

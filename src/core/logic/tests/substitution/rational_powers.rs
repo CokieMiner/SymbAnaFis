@@ -23,8 +23,8 @@ proptest! {
         let x = context.symb("x")?;
         let u = context.symb("u")?;
         let exponent = if reciprocal { copies.saturating_neg() } else { copies };
-        let source = x.pow(Number::from_rational(RationalType::from_parts(1, denominator)));
-        let input = x.pow(Number::from_rational(RationalType::from_parts(exponent, denominator)));
+        let source = x.pow(Number::from_rational(RationalType::from_parts(1, denominator).expect("valid rational")));
+        let input = x.pow(Number::from_rational(RationalType::from_parts(exponent, denominator).expect("valid rational")));
         let result = Substitution::new(source, u.into()).apply_all(&input);
         prop_assert_eq!(result, u.pow(exponent));
     }
@@ -46,17 +46,17 @@ proptest! {
         let remainder = raw_remainder.checked_rem(numerator).expect("the numerator is positive");
         let total = numerator.saturating_mul(copies).saturating_add(remainder);
         let signed_total = if reciprocal { total.saturating_neg() } else { total };
-        let source = x.pow(Number::from_rational(RationalType::new(numerator, denominator)));
-        let input = x.pow(Number::from_rational(RationalType::new(signed_total, denominator)));
+        let source = x.pow(Number::from_rational(RationalType::new(numerator, denominator).expect("valid rational")));
+        let input = x.pow(Number::from_rational(RationalType::new(signed_total, denominator).expect("valid rational")));
         let mut factors = vec![u.pow(if reciprocal { copies.saturating_neg() } else { copies })];
         if remainder != 0 {
             let base = if input == x.to_expr() { x.to_expr() } else {
-                Expr::product(vec![u.into(), x.pow(Number::from_rational(RationalType::new(1, denominator)))])
+                Expr::product(vec![u.into(), x.pow(Number::from_rational(RationalType::new(1, denominator).expect("valid rational")))])
             };
             factors.push(base.pow(Number::from_rational(RationalType::new(
                 if reciprocal { remainder.saturating_neg() } else { remainder },
                 denominator,
-            ))));
+            ).expect("valid rational"))));
         }
         let result = Substitution::new(source.clone(), u.into()).apply_all(&input);
         prop_assert_eq!(&result, &Expr::product(factors));
@@ -87,7 +87,7 @@ proptest! {
             (u.into(), Expr::number(99)),
             (Expr::number(copies), Expr::number(77)),
         ]).expect("the sources are distinct");
-        let input = x.pow(Number::from_rational(RationalType::new(copies, 2)));
+        let input = x.pow(Number::from_rational(RationalType::new(copies, 2).expect("valid rational")));
         prop_assert_eq!(substitutions.apply_all(&input), u.pow(copies));
     }
 
@@ -96,10 +96,10 @@ proptest! {
         let context = Context::new()?;
         let x = context.symb("x")?;
         let u = context.symb("u")?;
-        let substitution = Substitution::new(x.pow(Number::from_rational(RationalType::new(-1, 2))), u.into());
-        let positive = x.pow(Number::from_rational(RationalType::new(copies, 2)));
+        let substitution = Substitution::new(x.pow(Number::from_rational(RationalType::new(-1, 2).expect("valid rational"))), u.into());
+        let positive = x.pow(Number::from_rational(RationalType::new(copies, 2).expect("valid rational")));
         prop_assert_eq!(substitution.apply_all(&positive), positive);
-        let negative = x.pow(Number::from_rational(RationalType::new(copies.saturating_neg(), 2)));
+        let negative = x.pow(Number::from_rational(RationalType::new(copies.saturating_neg(), 2).expect("valid rational")));
         prop_assert_eq!(substitution.apply_all(&negative), u.pow(copies));
     }
 
@@ -117,10 +117,10 @@ proptest! {
             3 => Expr::product(vec![x.into(), y.into()]),
             _ => Div::div(x.to_expr(), y),
         };
-        let source = base.pow(Number::from_rational(RationalType::new(3, 4)));
+        let source = base.pow(Number::from_rational(RationalType::new(3, 4).expect("valid rational")));
         let substitutions = Substitutions::new([(source, u.into()), (x.into(), z.into())]).expect("distinct sources");
         let expected = Expr::product(vec![u.into(), Substitution::new(x.into(), z.into()).apply_all(&base).pow(
-            Number::from_rational(RationalType::new(1, 4)),
+            Number::from_rational(RationalType::new(1, 4).expect("valid rational")),
         )]);
         let pair = context.register_function("pair", UserFunction::new(2..=2)).expect("the name is unbound");
         let input = pair.call(vec![base.clone(), base]).expect("binary pair");
@@ -136,12 +136,16 @@ fn fractional_outer_powers_do_not_expose_an_inner_base() {
     let substitution = Substitution::new(x.pow(2), u.into());
     assert_eq!(substitution.apply_all(&x.sqrt()), x.sqrt());
     assert_eq!(substitution.apply_all(&x.pow(2).sqrt()), u.sqrt());
-    let fractional_source = x.pow(Number::from_rational(RationalType::new(3, 4)));
+    let fractional_source = x.pow(Number::from_rational(
+        RationalType::new(3, 4).expect("valid rational"),
+    ));
     assert_eq!(
         Substitution::new(fractional_source, u.into()).apply_all(&x.into()),
         Expr::product(vec![
             u.into(),
-            x.pow(Number::from_rational(RationalType::new(1, 4)))
+            x.pow(Number::from_rational(
+                RationalType::new(1, 4).expect("valid rational"),
+            ))
         ])
     );
     assert_eq!(
@@ -149,19 +153,25 @@ fn fractional_outer_powers_do_not_expose_an_inner_base() {
         u.pow(2)
     );
     assert_eq!(
-        Substitution::new(x.sqrt(), u.into())
-            .apply_all(&x.pow(Number::from_rational(RationalType::new(3, 2)))),
+        Substitution::new(x.sqrt(), u.into()).apply_all(&x.pow(Number::from_rational(
+            RationalType::new(3, 2).expect("valid rational"),
+        ))),
         u.pow(3)
     );
     let rule = RewriteRule::new(Pattern::exact(x.sqrt()), Pattern::exact(u)).expect("literal rule");
-    let input = x.pow(Number::from_rational(RationalType::new(3, 2)));
+    let input = x.pow(Number::from_rational(
+        RationalType::new(3, 2).expect("valid rational"),
+    ));
     assert_eq!(
         rule.apply_all(&input, usize::MAX, None),
-        Ok(u.pow(2).pow(Number::from_rational(RationalType::new(3, 2))))
+        Ok(u.pow(2).pow(Number::from_rational(
+            RationalType::new(3, 2).expect("valid rational"),
+        )))
     );
     let zero_denominator = Div::div(Expr::number(1), Expr::number(0));
-    let substituted = Substitution::new(x.sqrt(), u.into())
-        .apply_all(&x.pow(Number::from_rational(RationalType::new(-1, 2))));
+    let substituted = Substitution::new(x.sqrt(), u.into()).apply_all(&x.pow(
+        Number::from_rational(RationalType::new(-1, 2).expect("valid rational")),
+    ));
     assert!(matches!(
         Substitution::new(u.into(), Expr::number(0))
             .apply_all(&substituted)

@@ -114,6 +114,41 @@ impl Polynomials {
         })
     }
 
+    /// Factor a finite sum completely: integer content, common manifest powers, the
+    /// binomial identities, and nested grouping. `None` when no factor is found.
+    ///
+    /// `minimize` keeps a grouped sum only when it stores no more nodes than the
+    /// input, which is the `compact()` goal; `factored()` and `compilation()` pass
+    /// `false` so an explicit `Factor` pass keeps its nested factorization.
+    pub fn factor(expression: &Expr, minimize: bool) -> Option<Expr> {
+        if (expression.stored_terms().is_none() && expression.monomials().is_none())
+            || expression.properties().get(Property::Finite) != Truth::True
+        {
+            return None;
+        }
+        Self::factor_uncached(expression, &mut Memo::new(minimize))
+    }
+
+    /// Factor a sub-sum the binomial identities built, reusing the memo.
+    ///
+    /// The identities re-enter factoring on the sums they build, and the
+    /// grouping of those sums re-enters the identities, so a chain such as
+    /// $x^{2^k}-y^{2^k}$ reaches the same sub-sums along many paths. The memo
+    /// makes each distinct sub-sum cost one factoring.
+    pub fn factor_memo(expression: &Expr, memo: &mut Memo) -> Option<Expr> {
+        if (expression.stored_terms().is_none() && expression.monomials().is_none())
+            || expression.properties().get(Property::Finite) != Truth::True
+        {
+            return None;
+        }
+        if let Some(cached) = memo.entries.get(expression) {
+            return cached.clone();
+        }
+        let result = Self::factor_uncached(expression, memo);
+        memo.entries.insert(expression.clone(), result.clone());
+        result
+    }
+
     /// The product of `factors` in order, raised to `count` by binary
     /// exponentiation that starts at the lowest set bit, so no unit is
     /// multiplied. `None` when a multiplication declines.
@@ -171,41 +206,6 @@ impl Polynomials {
             .checked_sub(count)
             .ok_or(SimplifyError::ExpansionLimitExceeded { limit })?;
         Ok(())
-    }
-
-    /// Factor a finite sum completely: integer content, common manifest powers, the
-    /// binomial identities, and nested grouping. `None` when no factor is found.
-    ///
-    /// `minimize` keeps a grouped sum only when it stores no more nodes than the
-    /// input, which is the `compact()` goal; `factored()` and `compilation()` pass
-    /// `false` so an explicit `Factor` pass keeps its nested factorization.
-    pub fn factor(expression: &Expr, minimize: bool) -> Option<Expr> {
-        if (expression.stored_terms().is_none() && expression.monomials().is_none())
-            || expression.properties().get(Property::Finite) != Truth::True
-        {
-            return None;
-        }
-        Self::factor_uncached(expression, &mut Memo::new(minimize))
-    }
-
-    /// Factor a sub-sum the binomial identities built, reusing the memo.
-    ///
-    /// The identities re-enter factoring on the sums they build, and the
-    /// grouping of those sums re-enters the identities, so a chain such as
-    /// $x^{2^k}-y^{2^k}$ reaches the same sub-sums along many paths. The memo
-    /// makes each distinct sub-sum cost one factoring.
-    pub fn factor_memo(expression: &Expr, memo: &mut Memo) -> Option<Expr> {
-        if (expression.stored_terms().is_none() && expression.monomials().is_none())
-            || expression.properties().get(Property::Finite) != Truth::True
-        {
-            return None;
-        }
-        if let Some(cached) = memo.entries.get(expression) {
-            return cached.clone();
-        }
-        let result = Self::factor_uncached(expression, memo);
-        memo.entries.insert(expression.clone(), result.clone());
-        result
     }
 
     /// Factor a sum whose guards and memo entry the caller has already read.
@@ -270,7 +270,7 @@ impl Factoring {
                     term.powers.push((self.base(base), count));
                 }
             }
-            term.powers.sort_unstable_by_key(|&(base, _)| base);
+            term.powers.sort_unstable();
             // Canonical products collect equal bases; merging keeps one power
             // per base for any other input.
             term.powers.dedup_by(|later, earlier| {

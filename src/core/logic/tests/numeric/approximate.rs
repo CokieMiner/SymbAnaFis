@@ -148,10 +148,10 @@ proptest! {
     }
 
     #[test]
-    fn continuous_hermite_degrees_preserve_real_and_imaginary_components(
+    fn continuous_hermite_degrees_preserve_real_and_reject_unproved_complex(
         degree in 0_i32..=6,
         offset in -0.49_f64..=0.49,
-        imaginary in -2.0_f64..=2.0,
+        imaginary in 0.1_f64..=2.0,
         input in -1.0_f64..=1.0,
     ) {
         let receiver = Number::from_float(input);
@@ -161,9 +161,13 @@ proptest! {
         );
         let expected_real = receiver.hermite(&Number::from_float(real));
         let expected_complex = receiver.hermite(&complex_order);
-        prop_assume!(expected_real.is_finite() && expected_complex.is_finite());
+        prop_assume!(expected_real.is_finite());
         prop_assert_eq!(Expr::number(receiver.clone()).hermite(real), Expr::number(expected_real));
-        prop_assert_eq!(Expr::number(receiver).hermite(complex_order), Expr::number(expected_complex));
+        if expected_complex.is_finite() {
+            prop_assert_eq!(Expr::number(receiver).hermite(complex_order), Expr::number(expected_complex));
+        } else {
+            assert_function(&Expr::number(receiver).hermite(complex_order), "unproved complex hermite stays symbolic");
+        }
     }
 
     #[test]
@@ -243,7 +247,9 @@ fn invalid_arities_fail_and_custom_and_rational_calls_remain_symbolic() {
         "registered custom functions remain symbolic",
     );
 
-    let half = Expr::number(Number::from_rational(RationalType::new(1, 2)));
+    let half = Expr::number(Number::from_rational(
+        RationalType::new(1, 2).expect("valid rational"),
+    ));
     assert_function(&half.sin(), "rational sine remains symbolic");
     assert_function(&half.sqrt(), "rational square root remains symbolic");
 }

@@ -152,11 +152,9 @@ impl X86_64Backend {
             return true;
         }
         if (self.features & FEAT_AVX512) != 0 {
-            let scale = self.evex_disp8_scale(precision);
-            return rel.checked_rem(scale) == Some(0)
-                && rel
-                    .checked_div(scale)
-                    .is_some_and(|scaled| i8::try_from(scaled).is_ok());
+            let shift = self.evex_disp8_shift(precision);
+            let mask = 1_i32.wrapping_shl(shift).wrapping_sub(1);
+            return (rel & mask) == 0 && i8::try_from(rel.wrapping_shr(shift)).is_ok();
         }
         false
     }
@@ -210,12 +208,12 @@ impl X86_64Backend {
         }
     }
 
-    const fn evex_disp8_scale(&self, precision: FloatPrecision) -> i32 {
+    const fn evex_disp8_shift(&self, precision: FloatPrecision) -> u32 {
         match (self.width, precision) {
-            (VectorWidth::Scalar, FloatPrecision::F64) => 8,
-            (VectorWidth::Scalar, FloatPrecision::F32) => 4,
-            (VectorWidth::Vec256, _) => 32,
-            (VectorWidth::Vec512, _) => 64,
+            (VectorWidth::Scalar, FloatPrecision::F64) => 3,
+            (VectorWidth::Scalar, FloatPrecision::F32) => 2,
+            (VectorWidth::Vec256, _) => 5,
+            (VectorWidth::Vec512, _) => 6,
         }
     }
 
@@ -358,11 +356,10 @@ impl X86_64Backend {
         let r_inv = ((reg >> 3) ^ 1) & 1;
         let b_inv = ((base_gpr >> 3) ^ 1) & 1;
         let v_inv = (!vvvv) & 0x0F;
-        let scale = self.evex_disp8_scale(precision);
-        let fits_evex_disp8 = rel_disp.checked_rem(scale) == Some(0)
-            && rel_disp
-                .checked_div(scale)
-                .is_some_and(|scaled| i8::try_from(scaled).is_ok());
+        let shift = self.evex_disp8_shift(precision);
+        let mask = 1_i32.wrapping_shl(shift).wrapping_sub(1);
+        let fits_evex_disp8 =
+            (rel_disp & mask) == 0 && i8::try_from(rel_disp.wrapping_shr(shift)).is_ok();
         let use_evex = matches!(self.width, VectorWidth::Vec512)
             || reg >= 16
             || vvvv >= 16
@@ -377,7 +374,7 @@ impl X86_64Backend {
             let p1 = (w << 7) | (v_inv << 3) | (1 << 2) | pp;
             let p2 = (self.evex_ll() << 5) | (vvvv_hi_inv << 3);
             buf.extend_from_slice(&[0x62, p0, p1, p2, opcode]);
-            Self::emit_evex_base_disp(buf, reg, base_gpr, rel_disp, scale);
+            Self::emit_evex_base_disp(buf, reg, base_gpr, rel_disp, shift);
         } else {
             let l = u8::from(matches!(self.width, VectorWidth::Vec256));
             if map == VEX_MAP_0F && vex_w == 0 && base_gpr < 8 {
@@ -590,14 +587,14 @@ impl X86_64Backend {
         buf.extend_from_slice(&[0x0F, opcode, 0xC0 | ((dst & 7) << 3) | (src & 7)]);
     }
 
-    fn emit_evex_base_disp(buf: &mut Vec<u8>, reg: u8, base_gpr: u8, rel_disp: i32, scale: i32) {
+    fn emit_evex_base_disp(buf: &mut Vec<u8>, reg: u8, base_gpr: u8, rel_disp: i32, shift: u32) {
         let reg_bits = (reg & 7) << 3;
         let rm = base_gpr & 7;
+        let mask = 1_i32.wrapping_shl(shift).wrapping_sub(1);
         if rel_disp == 0 {
             buf.push(reg_bits | rm);
-        } else if let Some(scaled) = rel_disp.checked_div(scale)
-            && rel_disp.checked_rem(scale) == Some(0)
-            && let Ok(disp8) = i8::try_from(scaled)
+        } else if (rel_disp & mask) == 0
+            && let Ok(disp8) = i8::try_from(rel_disp.wrapping_shr(shift))
         {
             buf.extend_from_slice(&[0x40 | reg_bits | rm, disp8.to_le_bytes()[0]]);
         } else {

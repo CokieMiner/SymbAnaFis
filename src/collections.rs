@@ -11,7 +11,9 @@
 //! node pointers and other internal data, never untrusted input.
 
 pub use foldhash::fast::FixedState;
-pub use hashbrown::{Equivalent, HashMap, HashSet, HashTable, hash_map::Entry};
+pub use hashbrown::{
+    Equivalent, HashMap, HashSet, HashTable, hash_map::Entry, hash_table::Entry as TableEntry,
+};
 
 /// A hash map with a fixed hasher seed; build it with `FixedMap::default()`.
 pub type FixedMap<Key, Value> = HashMap<Key, Value, FixedState>;

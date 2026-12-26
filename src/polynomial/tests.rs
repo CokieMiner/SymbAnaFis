@@ -551,7 +551,7 @@ fn squaring_and_powers_match_repeated_multiplication() {
         2,
         vec![(
             Monomial::from_indexed(2, [(0, 2), (1, 3)]).expect("valid"),
-            RationalType::from_parts(-3, 2),
+            RationalType::from_parts(-3, 2).expect("valid rational"),
         )],
         &mut work,
     )
@@ -570,7 +570,7 @@ fn squaring_and_powers_match_repeated_multiplication() {
         "monomial power scales exponents"
     );
     assert!(
-        fifth.into_primitive().0 == RationalType::from_parts(-243, 32),
+        fifth.into_primitive().0 == RationalType::from_parts(-243, 32).expect("valid rational"),
         "monomial power raises rational content"
     );
 }

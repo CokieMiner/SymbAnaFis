@@ -370,29 +370,7 @@ impl Labels {
                                 },
                             ));
                         let inputs = self.edges.get_unchecked_mut(start..);
-                        match inputs {
-                            [] | [_] => {}
-                            [first, second] => {
-                                let d0 =
-                                    *demands.get_unchecked(usize::try_from(*first).unwrap_or(0));
-                                let d1 =
-                                    *demands.get_unchecked(usize::try_from(*second).unwrap_or(0));
-                                if (Reverse(d1), *second) < (Reverse(d0), *first) {
-                                    inputs.swap(0, 1);
-                                }
-                            }
-                            _ => {
-                                inputs.sort_unstable_by_key(|&input| {
-                                    (
-                                        Reverse(
-                                            *demands
-                                                .get_unchecked(usize::try_from(input).unwrap_or(0)),
-                                        ),
-                                        input,
-                                    )
-                                });
-                            }
-                        }
+                        Self::sort_by_demand(inputs, &demands);
                         let demand = inputs
                             .iter()
                             .enumerate()
@@ -414,13 +392,34 @@ impl Labels {
                 }
             }
             *self.offsets.get_unchecked_mut(sources.len()) = self.edges.len();
-            if self.root_order.len() > 1 {
-                self.root_order.sort_unstable_by_key(|&root| {
-                    (
-                        Reverse(*demands.get_unchecked(usize::try_from(root).unwrap_or(0))),
-                        root,
-                    )
-                });
+            Self::sort_by_demand(&mut self.root_order, &demands);
+        }
+    }
+
+    /// Order `nodes` by descending demand with source index tie-breaking.
+    ///
+    /// # Safety
+    /// Every node index in `nodes` is `< demands.len()`.
+    unsafe fn sort_by_demand(nodes: &mut [u32], demands: &[usize]) {
+        // SAFETY: the caller bounds every node index by `demands.len()`.
+        unsafe {
+            match nodes {
+                [] | [_] => {}
+                [first, second] => {
+                    let d0 = *demands.get_unchecked(usize::try_from(*first).unwrap_or(0));
+                    let d1 = *demands.get_unchecked(usize::try_from(*second).unwrap_or(0));
+                    if (Reverse(d1), *second) < (Reverse(d0), *first) {
+                        nodes.swap(0, 1);
+                    }
+                }
+                _ => {
+                    nodes.sort_unstable_by_key(|&node| {
+                        (
+                            Reverse(*demands.get_unchecked(usize::try_from(node).unwrap_or(0))),
+                            node,
+                        )
+                    });
+                }
             }
         }
     }

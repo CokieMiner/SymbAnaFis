@@ -131,7 +131,7 @@ proptest! {
         prop_assert_eq!(positive, positive_expected);
         let negative_expected = 1_u64.checked_shl(native_exponent).map_or_else(
             || Expr::number(2).pow(repetitions.saturating_neg()),
-            |denominator| Expr::number(Number::from_rational(RationalType::from_parts(1, denominator))),
+            |denominator| Expr::number(Number::from_rational(RationalType::from_parts(1, denominator).expect("nonzero denominator"))),
         );
         let negative = Substitution::new(x.pow(2), Expr::number(2))
             .apply_all(&x.pow(repetitions.saturating_mul(-2)));

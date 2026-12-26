@@ -56,7 +56,7 @@ fn assert_observed_properties(
 proptest! {
     #[test]
     fn exact_literals_have_consistent_membership(real in -100_i64..=100, imaginary in -20_i64..=20, denominator in 1_u64..=31) {
-        let number = Number::from_complex(Number::from_rational(RationalType::from_parts(real, denominator)), Number::from_int(imaginary));
+        let number = Number::from_complex(Number::from_rational(RationalType::from_parts(real, denominator).expect("nonzero denominator")), Number::from_int(imaginary));
         let facts = Expr::number(number.clone()).properties();
         prop_assert_eq!(facts.get(Property::Finite), Truth::True);
         prop_assert_eq!(facts.get(Property::Real), if imaginary == 0 { Truth::True } else { Truth::False });

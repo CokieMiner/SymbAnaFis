@@ -35,7 +35,7 @@ proptest! {
             .expect("the function name is unbound");
         let tuple = context.register_function("tuple", UserFunction::default())
             .expect("the function name is unbound");
-        let exponent = Expr::number(Number::from_rational(RationalType::new(numerator, denominator)));
+        let exponent = Expr::number(Number::from_rational(RationalType::new(numerator, denominator).expect("valid rational")));
         let construct = |base: &Expr| {
             let shared = f.call(vec![base.sin(), base.pow(2)]).expect("f is binary");
             let mut arguments = vec![
@@ -75,7 +75,7 @@ proptest! {
         let power = copies.saturating_mul(2).saturating_add(1);
         let input = x.pow(power);
         let result = Substitution::new(x.into(), inverse).apply_all(&input);
-        let exponent = Number::from_rational(RationalType::new(power, 2));
+        let exponent = Number::from_rational(RationalType::new(power, 2).expect("valid rational"));
         let expected = if negative { Neg::neg(u.pow(exponent)) } else { u.pow(exponent) };
         prop_assert_eq!(&result, &expected);
         prop_assert!(!result.contains_symbol(x));

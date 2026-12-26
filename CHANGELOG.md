@@ -8,28 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## Index
-- [0.9.0](#090---2026-11-10)
+- [0.9.0](#090---2026-12-26)
 - [Historical Archive (v0.4.0 – v0.8.1)](docs/CHANGELOG_ARCHIVE.md)
 
 ---
 
-## [0.9.0] - 2026-11-10
+## [0.9.0] - 2026-12-26
 
 Version 0.9.0 is a ground-up redesign of `symb_anafis` focused on high performance, immutable DAG semantics, exact rational arithmetic via `NumAnaFis`, a single canonical owning-type API, and aligned Rust and Python bindings.
 
 ### Added
-- **Immutable hash-consed expression DAG:** `Expr` nodes are interned with $O(1)$ cloning, equality, and hashing, canonical construction, and domain-preserving simplification (`DomainSafety`).
-- **Exact numeric backend (`NumAnaFis`):** re-exports `Number`, `Real`, `Complex`, and `Numeric`. Integers and reduced rationals stay exact without silent float coercion; operations that exceed native numeric capacity remain symbolic.
+- **Immutable hash-consed expression DAG:** `Expr` nodes are interned with $O(1)$ cloning, equality, and hashing, canonical construction, private compact polynomial storage, and domain-preserving simplification (`DomainSafety`).
+- **Exact numeric backend (`NumAnaFis` 0.1):** re-exports `Number`, `Real`, `Complex`, and `Numeric`. Integers and reduced rationals stay exact without silent float coercion; operations that exceed native numeric capacity remain symbolic. Elementary, error, Eulerian, and Riemann zeta kernels support both real and complex domains; `elliptic_k`, `elliptic_e`, `lambertw`, `hermite`, `assoc_legendre`, and `bessel*` currently provide proved real-domain native kernels (off-axis complex calls stay symbolic on construction and return `NaN` in native backends).
 - **Compiled evaluator, Native JIT, and WebAssembly export:**
   - `Program` and `MultiProgram` compile single- and multi-output expressions into register bytecode with reusable per-thread `Workspace`s, scalar/batch evaluation, SIMD dispatch (`std`), and parallel batch evaluation (`rayon`).
-  - `with_native()` (`native_jit` feature) lowers compiled programs to host machine code on `x86_64`, `aarch64`, and `riscv64` (Linux, macOS, Windows).
+  - `with_native()` (`native_jit` feature) lowers compiled programs to host machine code on `x86_64`, `aarch64`, and `riscv64` (Linux, macOS, Windows), with lazy AVX2/AVX-512 SIMD batch kernels on `x86_64`.
   - `to_wasm_bytes()` exports standalone WebAssembly modules.
-- **Pattern matching, rewriting, and assumptions:** `Pattern`, `Replacement`, `RewriteRule`, `Substitution`, `Substitutions`, and symbol `Properties` / `Property` / `Truth`.
+- **Calculus and uncertainty:** arbitrary-order `derivative`, `partial_derivatives`, `directional_derivative`, `gradient`, `jacobian`, `hessian`, `laplacian`, plus `Uncertainty` and `CovarianceMatrix` (`new`, `diagonal`, `symbolic_diagonal`, `symbolic_correlated`, `from_factor`, `contract`, and `recontract`).
+- **Pattern matching, rewriting, and assumptions:** `Pattern`, `Replacement`, `RewriteRule`, `Substitution`, `Substitutions`, mutable symbol assumptions (`Symbol::set_properties`), and custom return-domain declarations (`UserFunction::returns`).
 - **Configurable simplification:** `Expr::compact`, `Expr::expand`, `Expr::factor`, and `SimplificationSequence` with custom steps, targets, termination policies, and domain safety.
-- **Multivariate polynomial engine:** canonical sparse polynomials over exact coefficients with Johnson heap division and multi-prime NTT convolution via `NTTAnaFis`.
+- **Multivariate polynomial engine:** canonical sparse polynomials over exact rational coefficients with adaptive multiplication (dense, multi-prime Kronecker/NTT via `NTTAnaFis`, packed heap merge), exact division, and certified modular multivariate GCD (Brown dense + Zippel sparse interpolation with CRT lifting).
 - **Zero-copy parser diagnostics:** `Context::parse` with byte-range `Span` error reporting (`ParseError`).
 - **`no_std + alloc` default build:** core Rust crate builds without `std`; `std`, `native_jit`, `rayon`, and `num-traits` are opt-in features.
-- **Typed Python bindings:** aligned owning-class API with `py.typed` and complete `_native.pyi` type stubs.
+- **Typed Python bindings:** aligned owning-class API with `py.typed`, complete `_native.pyi` type stubs, optional zero-copy NumPy N-D buffer batches (`out=`, `meshgrid` broadcasting), and `__array_ufunc__`.
 
 ### Changed
 - **Single canonical API:** replaced the overlapping string, free-function, and builder APIs (`diff`, `Diff`, `simplify`, `Simplify`, `evaluate_str`, etc.) with methods on owning types (`Context`, `Symbol`, `Expr`, `Program`, `MultiProgram`, `SimplificationSequence`, `Uncertainty`).

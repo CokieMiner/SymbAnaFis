@@ -87,7 +87,7 @@ impl Node {
         if duplicates.is_empty() {
             return false;
         }
-        duplicates.sort_unstable_by_key(|&(index, _)| index);
+        duplicates.sort_unstable();
         let mut repeated: Vec<Vec<Expr>> = vec![Vec::new(); num_dup_groups];
         let old = take(normalized);
         normalized.reserve(old.len());
@@ -123,7 +123,7 @@ impl Node {
             .iter()
             .map(|term| Self::coefficient_parts(term).0.unwrap_or(unit))
             .collect();
-        coefficients.sort_unstable_by(|left, right| left.compare(right));
+        coefficients.sort_unstable();
         if let Some(value) = Self::finite_fold(coefficients.iter().copied(), true)
             && let Some(first) = members.first()
         {

@@ -22,44 +22,11 @@ use crate::{
 
 use super::{Domain, DomainSafety, PreparedStep, SimplificationStep};
 
-/// Capture a subexpression whose `property` is admitted under `safety`.
 impl PreparedStep<'_> {
-    /// Capture a subexpression whose `property` is admitted under `safety`.
-    fn capture(name: &str, property: Property, safety: DomainSafety) -> Pattern {
-        Pattern::capture(
-            name,
-            Some(Arc::new(move |node: &Expr| {
-                Domain::admits(node.properties().get(property), safety)
-            })),
-        )
-    }
-
-    /// Capture a finite subexpression whose derived `guard(node)` is proved
-    /// nonzero in preserving mode, or any non-refuted finite expression in
-    /// assumption-dependent mode.
-    fn guarded_nonzero(name: &str, safety: DomainSafety, guard: fn(&Expr) -> Expr) -> Pattern {
-        if safety == DomainSafety::AssumptionDependent {
-            Self::capture("a", Property::Finite, safety)
-        } else {
-            Pattern::capture(
-                name,
-                Some(Arc::new(move |node: &Expr| {
-                    node.properties().get(Property::Finite) == Truth::True
-                        && guard(node).properties().get(Property::Nonzero) == Truth::True
-                })),
-            )
-        }
-    }
-
     /// The complete rule table for `step` under `safety`, in application order.
     /// Returns an empty vector when `step` contributes no rules, or when
     /// `safety == DomainSafety::AssumptionDependent` adds no rule changes over
     /// `DomainSafety::Preserving` (so callers reuse the preserving table).
-    ///
-    /// # Panics
-    /// Panics when a template's destination uses a capture its source does not
-    /// bind. Every builtin template binds the captures it uses, which the tests
-    /// check, and caller rules never reach this table.
     pub fn rules(step: &SimplificationStep, safety: DomainSafety) -> Vec<RewriteRule> {
         let templates = match (step, safety) {
             (SimplificationStep::Algebraic, _) => Self::algebraic_rules(safety),
@@ -84,9 +51,13 @@ impl PreparedStep<'_> {
         };
         templates
             .into_iter()
-            .map(|(source, destination)| {
-                RewriteRule::new(source, destination)
-                    .expect("a builtin template binds every capture it uses")
+            .filter_map(|(source, destination)| {
+                let rule = RewriteRule::new(source, destination);
+                debug_assert!(
+                    rule.is_ok(),
+                    "a builtin template binds every capture it uses"
+                );
+                rule.ok()
             })
             .collect()
     }
@@ -337,5 +308,32 @@ impl PreparedStep<'_> {
             (real.exp_m1().ln_1p(), real),
             (log_domain.ln_1p().exp_m1(), log_domain),
         ]
+    }
+
+    /// Capture a finite subexpression whose derived `guard(node)` is proved
+    /// nonzero in preserving mode, or any non-refuted finite expression in
+    /// assumption-dependent mode.
+    fn guarded_nonzero(name: &str, safety: DomainSafety, guard: fn(&Expr) -> Expr) -> Pattern {
+        if safety == DomainSafety::AssumptionDependent {
+            Self::capture("a", Property::Finite, safety)
+        } else {
+            Pattern::capture(
+                name,
+                Some(Arc::new(move |node: &Expr| {
+                    node.properties().get(Property::Finite) == Truth::True
+                        && guard(node).properties().get(Property::Nonzero) == Truth::True
+                })),
+            )
+        }
+    }
+
+    /// Capture a subexpression whose `property` is admitted under `safety`.
+    fn capture(name: &str, property: Property, safety: DomainSafety) -> Pattern {
+        Pattern::capture(
+            name,
+            Some(Arc::new(move |node: &Expr| {
+                Domain::admits(node.properties().get(property), safety)
+            })),
+        )
     }
 }

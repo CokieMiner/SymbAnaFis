@@ -131,10 +131,18 @@ fn component_step_selection_and_remainder_builtins_fold_exact_literals() {
     assert_eq!(Expr::i().im(), Expr::number(1));
     assert_eq!(Expr::i().conj(), -Expr::i());
 
-    let half = Expr::number(Number::from_rational(RationalType::new(1, 2)));
-    let two_thirds = Expr::number(Number::from_rational(RationalType::new(2, 3)));
-    let three_halves = Expr::number(Number::from_rational(RationalType::new(3, 2)));
-    let five_halves = Expr::number(Number::from_rational(RationalType::new(5, 2)));
+    let half = Expr::number(Number::from_rational(
+        RationalType::new(1, 2).expect("valid rational"),
+    ));
+    let two_thirds = Expr::number(Number::from_rational(
+        RationalType::new(2, 3).expect("valid rational"),
+    ));
+    let three_halves = Expr::number(Number::from_rational(
+        RationalType::new(3, 2).expect("valid rational"),
+    ));
+    let five_halves = Expr::number(Number::from_rational(
+        RationalType::new(5, 2).expect("valid rational"),
+    ));
     assert_eq!(Expr::number(-2).heaviside(), Expr::number(0));
     assert_eq!(Expr::number(0).heaviside(), half);
     assert_eq!(Expr::number(3).heaviside(), Expr::number(1));
@@ -145,8 +153,12 @@ fn component_step_selection_and_remainder_builtins_fold_exact_literals() {
 
     assert_eq!(Expr::number(3).hypot(4), Expr::number(5));
     assert_eq!(
-        Expr::number(Number::from_rational(RationalType::new(3, 5)))
-            .hypot(Number::from_rational(RationalType::new(4, 5))),
+        Expr::number(Number::from_rational(
+            RationalType::new(3, 5).expect("valid rational")
+        ))
+        .hypot(Number::from_rational(
+            RationalType::new(4, 5).expect("valid rational")
+        )),
         Expr::number(1)
     );
     assert!(matches!(

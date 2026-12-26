@@ -36,7 +36,7 @@ proptest! {
         let scalar = Number::from_complex(
             Number::from_rational(RationalType::from_parts(
                 if negative { numerator.saturating_neg() } else { numerator }, denominator,
-            )),
+            ).expect("nonzero denominator")),
             Number::from_int(imaginary),
         );
         let inverse = Div::div(Number::one(), &scalar);
@@ -54,7 +54,7 @@ proptest! {
         let x = context.symb("x")?;
         let y = context.symb("y")?;
         let scalar = Number::from_complex(
-            Number::from_rational(RationalType::from_parts(numerator, denominator)),
+            Number::from_rational(RationalType::from_parts(numerator, denominator).expect("nonzero denominator")),
             Number::from_int(imaginary),
         );
         let top = Mul::mul(Expr::number(coefficient), x);
@@ -81,13 +81,13 @@ proptest! {
         let mut total = 0_i64;
         for coefficient in coefficients {
             total = total.saturating_add(coefficient);
-            let scalar = Expr::number(Number::from_rational(RationalType::new(coefficient, denominator)));
+            let scalar = Expr::number(Number::from_rational(RationalType::new(coefficient, denominator).expect("valid rational")));
             let term = Div::div(Mul::mul(Expr::number(coefficient), x), Mul::mul(Expr::number(denominator), y));
             prop_assert_eq!(&term, &Mul::mul(&scalar, &base));
             prop_assert!(term == base || matches!(term.view(), ExprView::Product([stored, quotient]) if stored == &scalar && quotient == &base));
             terms.push(term);
         }
-        let coefficient = Expr::number(Number::from_rational(RationalType::new(total, denominator)));
+        let coefficient = Expr::number(Number::from_rational(RationalType::new(total, denominator).expect("valid rational")));
         prop_assert_eq!(Expr::sum(terms), Mul::mul(coefficient, base));
     }
 
@@ -102,7 +102,7 @@ proptest! {
         let u = context.symb("u")?;
         let base = Div::div(x, y);
         let input = Div::div(Mul::mul(Expr::number(numerator), x), Mul::mul(Expr::number(denominator), y));
-        let coefficient = Expr::number(Number::from_rational(RationalType::new(numerator, denominator)));
+        let coefficient = Expr::number(Number::from_rational(RationalType::new(numerator, denominator).expect("valid rational")));
         let expected = Mul::mul(coefficient, u);
         prop_assert_eq!(&Substitution::new(base.clone(), u.into()).apply_all(&input), &expected);
         let simultaneous = Substitutions::new([(base.clone(), u.into())]).expect("a single source cannot conflict");
@@ -129,7 +129,7 @@ proptest! {
         let w = context.symb("w")?;
         let left = Div::div(Mul::mul(Expr::number(first), x), Mul::mul(Expr::number(first_denominator), y));
         let right = Div::div(Mul::mul(Expr::number(second), z), Mul::mul(Expr::number(second_denominator), w));
-        let coefficient = Number::from_rational(RationalType::new(first.saturating_mul(second), first_denominator.saturating_mul(second_denominator)));
+        let coefficient = Number::from_rational(RationalType::new(first.saturating_mul(second), first_denominator.saturating_mul(second_denominator)).expect("valid rational"));
         let expected = Mul::mul(Expr::number(coefficient), Div::div(Mul::mul(x, z), Mul::mul(y, w)));
         let product = Mul::mul(&left, &right);
         prop_assert_eq!(&product, &expected);
@@ -216,8 +216,8 @@ fn unrepresentable_exact_coefficients_remain_quotients() {
     let context = Context::new().expect("context");
     let x = context.symb("x").expect("symbol allocation");
     for scalar in [
-        Number::from_rational(RationalType::from_parts(1, u64::MAX)),
-        Number::from_rational(RationalType::from_parts(-1, u64::MAX)),
+        Number::from_rational(RationalType::from_parts(1, u64::MAX).expect("valid rational")),
+        Number::from_rational(RationalType::from_parts(-1, u64::MAX).expect("valid rational")),
         Number::from_complex(Number::from_int(i64::MAX), Number::one()),
     ] {
         let denominator = Expr::number(scalar);
@@ -227,10 +227,14 @@ fn unrepresentable_exact_coefficients_remain_quotients() {
         );
     }
     let numerator = Mul::mul(
-        Expr::number(Number::from_rational(RationalType::from_parts(i64::MAX, 2))),
+        Expr::number(Number::from_rational(
+            RationalType::from_parts(i64::MAX, 2).expect("valid rational"),
+        )),
         x,
     );
-    let denominator = Expr::number(Number::from_rational(RationalType::new(1, 3)));
+    let denominator = Expr::number(Number::from_rational(
+        RationalType::new(1, 3).expect("valid rational"),
+    ));
     assert!(
         matches!(Div::div(&numerator, &denominator).view(), ExprView::Div(top, bottom)
         if top == &numerator && bottom == &denominator)
@@ -238,10 +242,9 @@ fn unrepresentable_exact_coefficients_remain_quotients() {
     assert_eq!(
         Div::div(x, i64::MIN),
         Mul::mul(
-            Expr::number(Number::from_rational(RationalType::from_parts(
-                -1,
-                1_u64 << 63
-            ))),
+            Expr::number(Number::from_rational(
+                RationalType::from_parts(-1, 1_u64 << 63).expect("valid rational")
+            )),
             x
         )
     );
@@ -252,7 +255,9 @@ fn exact_scaling_preserves_symbolic_zero_exclusions() {
     let context = Context::new().expect("context");
     let x = context.symb("x").expect("symbol allocation");
     let y = context.symb("y").expect("symbol allocation");
-    let half = Expr::number(Number::from_rational(RationalType::new(1, 2)));
+    let half = Expr::number(Number::from_rational(
+        RationalType::new(1, 2).expect("valid rational"),
+    ));
     let scaled = Div::div(x, Mul::mul(Expr::number(2), y));
     assert_eq!(scaled, Div::div(Mul::mul(&half, x), y));
     assert!(Substitution::new(y.into(), Expr::number(0)).apply_all(&scaled).fold(false, |found, node|

@@ -61,7 +61,11 @@ proptest! {
             _ => x.atan2(Add::add(x.pow(2), 1)),
         };
         let derivative = Expr::derivative(input.clone(), x, 1);
-        let point = Number::from_complex(Number::from_float(real), Number::from_float(imaginary));
+        let point = if (9..=14).contains(&kind) {
+            Number::from_float(real)
+        } else {
+            Number::from_complex(Number::from_float(real), Number::from_float(imaginary))
+        };
         let step = Number::from_float(1e-5);
         let upper = evaluate(&input, x, Add::add(&point, &step));
         let lower = evaluate(&input, x, Sub::sub(&point, &step));

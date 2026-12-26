@@ -9,45 +9,11 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-
-
-def _has_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None
-
-
-def _has_working_nvenc() -> bool:
-    if not _has_ffmpeg():
-        return False
-    try:
-        proc = subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=black:s=64x64:d=0.04",
-                "-frames:v",
-                "1",
-                "-c:v",
-                "h264_nvenc",
-                "-f",
-                "null",
-                "-",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.returncode == 0
-    except Exception:
-        return False
+from typing import Any
 
 
 def save_animation_mp4(
-    ani,
+    ani: Any,
     out_path: Path,
     fps: int = 30,
     dpi: int = 100,
@@ -55,8 +21,7 @@ def save_animation_mp4(
 ) -> str:
     """Save animation using NVENC when available, otherwise fast libx264.
 
-    Returns:
-        "GPU" if NVENC was used, else "CPU".
+    Returns ``"GPU"`` if NVENC was used, otherwise ``"CPU"``.
     """
     from matplotlib.animation import FFMpegWriter
 
@@ -101,3 +66,34 @@ def save_animation_mp4(
     )
     ani.save(str(out_path), writer=writer, dpi=dpi)
     return "CPU"
+
+
+def _has_working_nvenc() -> bool:
+    if shutil.which("ffmpeg") is None:
+        return False
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=64x64:d=0.04",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "h264_nvenc",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode == 0
+    except OSError:
+        return False

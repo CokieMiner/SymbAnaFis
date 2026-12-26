@@ -262,6 +262,7 @@ impl<'input> Builder<'input> {
     /// `monomials()` and `stored_terms()` precede `view()` so compact groups
     /// inside sums lower straight from storage without projecting intermediate
     /// `Product` or `Pow` nodes.
+    #[inline(never)]
     fn classify(
         &mut self,
         node: &'input Expr,
@@ -367,6 +368,7 @@ impl<'input> Builder<'input> {
 
     /// Lower the classified DAG, folding scalar product factors upfront and
     /// multiplying non-constant factors in ascending term-count order.
+    #[inline(never)]
     fn lower(
         self,
         left: usize,
@@ -471,7 +473,7 @@ impl<'input> Builder<'input> {
         if non_constants.is_empty() {
             return Ok(Some(SparsePolynomial::constant(scale, dimensions, work)?));
         }
-        non_constants.sort_unstable_by_key(|&(len, _)| len);
+        non_constants.sort_unstable();
         let mut factors = non_constants.into_iter().map(|(_, child)| child);
         let Some(first_slot) = factors.next() else {
             return Ok(None);

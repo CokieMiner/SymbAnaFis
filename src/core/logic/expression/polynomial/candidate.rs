@@ -34,8 +34,8 @@ pub struct Candidates<'term> {
     distinct: Vec<(&'term Expr, u32, bool)>,
     /// Map from `base.pointer()` to its index in `distinct`, populated lazily past 8 bases.
     ids_of: FixedMap<*const Node, usize>,
-    /// Direct-mapped pointer cache for `ids_of` lookups.
-    ptr_cache: [(*const Node, u32); PTR_CACHE_SLOTS],
+    /// Direct-mapped pointer cache for `ids_of` lookups, allocated only past 8 bases.
+    ptr_cache: Option<Box<[(*const Node, u32); PTR_CACHE_SLOTS]>>,
     /// Whether any accepted candidate power has `exponent > 1`.
     has_higher_power: bool,
     /// Whether any distinct base has appeared with at least two different exponents.
@@ -50,7 +50,7 @@ impl<'term> Candidates<'term> {
             powers: Vec::with_capacity(term_count.saturating_mul(2)),
             distinct: Vec::new(),
             ids_of: FixedMap::default(),
-            ptr_cache: [(null(), 0); PTR_CACHE_SLOTS],
+            ptr_cache: None,
             has_higher_power: false,
             has_distinct_powers: false,
         }
@@ -260,19 +260,23 @@ impl<'term> Candidates<'term> {
                 return Some(id_u32);
             }
             self.ids_of.reserve(16);
+            let cache = self
+                .ptr_cache
+                .get_or_insert_with(|| Box::new([(null(), 0); PTR_CACHE_SLOTS]));
             for (index, &(existing, _, _)) in self.distinct.iter().enumerate() {
                 let existing_ptr = existing.pointer();
                 self.ids_of.insert(existing_ptr, index);
                 if let Ok(existing_u32) = u32::try_from(index) {
                     let existing_slot = existing_ptr.addr().wrapping_shr(4) & PTR_CACHE_MASK;
-                    if let Some(entry) = self.ptr_cache.get_mut(existing_slot) {
+                    if let Some(entry) = cache.get_mut(existing_slot) {
                         *entry = (existing_ptr, existing_u32);
                     }
                 }
             }
         }
         let slot = ptr.addr().wrapping_shr(4) & PTR_CACHE_MASK;
-        if let Some(&(cached_ptr, cached_id)) = self.ptr_cache.get(slot)
+        if let Some(cache) = self.ptr_cache.as_deref()
+            && let Some(&(cached_ptr, cached_id)) = cache.get(slot)
             && eq(cached_ptr, ptr)
         {
             return Some(cached_id);
@@ -287,7 +291,9 @@ impl<'term> Candidates<'term> {
                 next_u32
             }
         };
-        if let Some(entry) = self.ptr_cache.get_mut(slot) {
+        if let Some(cache) = self.ptr_cache.as_deref_mut()
+            && let Some(entry) = cache.get_mut(slot)
+        {
             *entry = (ptr, id_u32);
         }
         Some(id_u32)
@@ -366,6 +372,7 @@ impl<'term> Candidates<'term> {
     /// Each distinct base is hashed once per power, ranked once in structural
     /// order, and copied once into storage. Terms are ordered by their rank
     /// sequences, which is their structural order.
+    #[inline(never)]
     #[expect(
         clippy::as_conversions,
         reason = "base ids in `self.powers` are valid `u32` indices into `rank_of`, and `first_key` packs two `u32` values"
@@ -439,7 +446,7 @@ impl<'term> Candidates<'term> {
                     *id_or_rank = base_rank;
                 }
                 if !sorted {
-                    term.sort_unstable_by_key(|&(base_rank, _)| base_rank);
+                    term.sort_unstable();
                 }
                 let &(first_rank, first_exp) = term.first()?;
                 let first_key = u64::from(first_rank).wrapping_shl(32) | u64::from(first_exp);

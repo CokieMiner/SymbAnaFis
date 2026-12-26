@@ -68,6 +68,7 @@ impl Algebraic {
     }
 
     /// Cancel only factors proved nonzero; $a/a=1$ never removes an unknown pole.
+    #[inline(never)]
     pub fn cancel(expression: &Expr, safety: DomainSafety) -> Option<Expr> {
         match expression.view() {
             ExprView::Product(factors) => {
@@ -119,6 +120,145 @@ impl Algebraic {
             | ExprView::Sum(_)
             | ExprView::Derivative { .. } => None,
         }
+    }
+
+    /// Cancel a verified exact polynomial GCD. Preserving mode additionally
+    /// proves that the removed expression is nonzero, retaining every pole.
+    pub fn polynomial_cancellation(
+        expression: &Expr,
+        safety: DomainSafety,
+        work: &mut PolynomialWork,
+    ) -> Result<Option<Expr>, SimplifyError> {
+        let ExprView::Div(numerator, denominator) = expression.view() else {
+            return Ok(None);
+        };
+        // A side is polynomial work only when it holds a sum.
+        let summed = |side: &Expr| match side.view() {
+            ExprView::Sum(_) => true,
+            ExprView::Pow(base, _) => matches!(base.view(), ExprView::Sum(_)),
+            ExprView::Product(factors) => factors
+                .iter()
+                .any(|factor| matches!(factor.view(), ExprView::Sum(_))),
+            ExprView::Number(_)
+            | ExprView::ImaginaryUnit
+            | ExprView::Pi
+            | ExprView::Euler
+            | ExprView::Symbol(_)
+            | ExprView::Function { .. }
+            | ExprView::Div(..)
+            | ExprView::Derivative { .. } => false,
+        };
+        if !summed(numerator) && !summed(denominator) {
+            return Ok(None);
+        }
+        if !Domain::admits(numerator.properties().get(Property::Finite), safety)
+            || !Domain::admits(denominator.properties().get(Property::Finite), safety)
+        {
+            return Ok(None);
+        }
+        let Some((top, bottom, bases)) = PolynomialInput::pair(numerator, denominator, work)?
+        else {
+            return Ok(None);
+        };
+        if top.is_zero() || bottom.is_zero() || top.is_constant() || bottom.is_constant() {
+            return Ok(None);
+        }
+        // Symbols carry no assumptions, so a nonconstant polynomial in symbols
+        // alone has a zero and no nonzero proof exists.
+        if safety == DomainSafety::Preserving
+            && bases
+                .iter()
+                .all(|base| matches!(base.view(), ExprView::Symbol(_)))
+        {
+            return Ok(None);
+        }
+        let Some(result) = PolynomialGcd::cancel(&top, &bottom, work)? else {
+            return Ok(None);
+        };
+        if result.common.is_constant()
+            || !result.common.to_expr(&bases).is_some_and(|common| {
+                Domain::admits(common.properties().get(Property::Nonzero), safety)
+            })
+        {
+            return Ok(None);
+        }
+        let (Some(reduced_top), Some(reduced_bottom)) = (
+            result.numerator.to_expr(&bases),
+            result.denominator.to_expr(&bases),
+        ) else {
+            return Ok(None);
+        };
+        let output = Div::div(reduced_top, reduced_bottom);
+        Ok((output != *expression).then_some(output))
+    }
+
+    /// Combine two fractions without cancelling any symbolic denominator factor.
+    /// $a/b+c/d=(ad+cb)/(bd)$; equal denominators retain one copy.
+    #[inline(never)]
+    pub fn combine_fractions(expression: &Expr) -> Option<Expr> {
+        let ExprView::Sum(children) = expression.view() else {
+            return None;
+        };
+        // A monomial over scalar-leaf bases is a coefficient times positive
+        // powers, never a quotient, so such storage is not projected.
+        if expression.simple_bases() == Some(true) {
+            return None;
+        }
+        let mut selected = children
+            .clone()
+            .enumerate()
+            .filter_map(|(index, term)| Self::fraction(term).map(|parts| (index, parts)));
+        let (first_index, (first_top, first_bottom)) = selected.next()?;
+        let second = selected.next().or_else(|| {
+            children
+                .clone()
+                .enumerate()
+                .find(|(index, term)| {
+                    *index != first_index && term.properties().get(Property::Finite) == Truth::True
+                })
+                .map(|(index, term)| (index, (term.clone(), Expr::number(1))))
+        })?;
+        let (second_index, (second_top, second_bottom)) = second;
+        let combined = if first_bottom == second_bottom {
+            Div::div(Add::add(first_top, second_top), first_bottom)
+        } else {
+            Div::div(
+                Add::add(
+                    Mul::mul(first_top, &second_bottom),
+                    Mul::mul(second_top, &first_bottom),
+                ),
+                Mul::mul(first_bottom, second_bottom),
+            )
+        };
+        Some(Expr::sum(
+            children
+                .enumerate()
+                .filter(|(index, _)| *index != first_index && *index != second_index)
+                .map(|(_, term)| term.clone())
+                .chain(once(combined))
+                .collect(),
+        ))
+    }
+
+    /// The product with its manifest negative leading coefficient negated.
+    pub fn positive_argument(argument: &Expr) -> Option<Expr> {
+        let ExprView::Product(factors) = argument.view() else {
+            return None;
+        };
+        let first = factors.first()?;
+        if !first.as_number().is_some_and(Number::is_negative) {
+            return None;
+        }
+        let positive = Neg::neg(first);
+        // Native minimum-integer negation wraps; it cannot establish a positive prefix.
+        if !positive.as_number().is_some_and(Number::is_positive) {
+            return None;
+        }
+        Some(Expr::product(
+            once(positive)
+                .chain(factors.iter().skip(1).cloned())
+                .collect(),
+        ))
     }
 
     /// Remove the common counts of equal bases from the manifest positive
@@ -214,123 +354,6 @@ impl Algebraic {
         Some(Div::div(product(top, tops), product(bottom, bottoms)))
     }
 
-    /// Cancel a verified exact polynomial GCD. Preserving mode additionally
-    /// proves that the removed expression is nonzero, retaining every pole.
-    pub fn polynomial_cancellation(
-        expression: &Expr,
-        safety: DomainSafety,
-        work: &mut PolynomialWork,
-    ) -> Result<Option<Expr>, SimplifyError> {
-        let ExprView::Div(numerator, denominator) = expression.view() else {
-            return Ok(None);
-        };
-        // A side is polynomial work only when it holds a sum.
-        let summed = |side: &Expr| match side.view() {
-            ExprView::Sum(_) => true,
-            ExprView::Pow(base, _) => matches!(base.view(), ExprView::Sum(_)),
-            ExprView::Product(factors) => factors
-                .iter()
-                .any(|factor| matches!(factor.view(), ExprView::Sum(_))),
-            ExprView::Number(_)
-            | ExprView::ImaginaryUnit
-            | ExprView::Pi
-            | ExprView::Euler
-            | ExprView::Symbol(_)
-            | ExprView::Function { .. }
-            | ExprView::Div(..)
-            | ExprView::Derivative { .. } => false,
-        };
-        if !summed(numerator) && !summed(denominator) {
-            return Ok(None);
-        }
-        if !Domain::admits(numerator.properties().get(Property::Finite), safety)
-            || !Domain::admits(denominator.properties().get(Property::Finite), safety)
-        {
-            return Ok(None);
-        }
-        let Some((top, bottom, bases)) = PolynomialInput::pair(numerator, denominator, work)?
-        else {
-            return Ok(None);
-        };
-        if top.is_zero() || bottom.is_zero() || top.is_constant() || bottom.is_constant() {
-            return Ok(None);
-        }
-        // Symbols carry no assumptions, so a nonconstant polynomial in symbols
-        // alone has a zero and no nonzero proof exists.
-        if safety == DomainSafety::Preserving
-            && bases
-                .iter()
-                .all(|base| matches!(base.view(), ExprView::Symbol(_)))
-        {
-            return Ok(None);
-        }
-        let Some(result) = PolynomialGcd::cancel(&top, &bottom, work)? else {
-            return Ok(None);
-        };
-        if result.common.is_constant()
-            || !result.common.to_expr(&bases).is_some_and(|common| {
-                Domain::admits(common.properties().get(Property::Nonzero), safety)
-            })
-        {
-            return Ok(None);
-        }
-        let (Some(reduced_top), Some(reduced_bottom)) = (
-            result.numerator.to_expr(&bases),
-            result.denominator.to_expr(&bases),
-        ) else {
-            return Ok(None);
-        };
-        let output = Div::div(reduced_top, reduced_bottom);
-        Ok((output != *expression).then_some(output))
-    }
-
-    /// Combine two fractions without cancelling any symbolic denominator factor.
-    /// $a/b+c/d=(ad+cb)/(bd)$; equal denominators retain one copy.
-    pub fn combine_fractions(expression: &Expr) -> Option<Expr> {
-        let ExprView::Sum(children) = expression.view() else {
-            return None;
-        };
-        // A monomial over scalar-leaf bases is a coefficient times positive
-        // powers, never a quotient, so such storage is not projected.
-        if expression.simple_bases() == Some(true) {
-            return None;
-        }
-        let mut selected = children
-            .clone()
-            .enumerate()
-            .filter_map(|(index, term)| Self::fraction(term).map(|parts| (index, parts)));
-        let (first_index, (first_top, first_bottom)) = selected.next()?;
-        let second = selected.next().or_else(|| {
-            children
-                .clone()
-                .enumerate()
-                .find(|(index, term)| {
-                    *index != first_index && term.properties().get(Property::Finite) == Truth::True
-                })
-                .map(|(index, term)| (index, (term.clone(), Expr::number(1))))
-        })?;
-        let (second_index, (second_top, second_bottom)) = second;
-        let combined = if first_bottom == second_bottom {
-            Div::div(Add::add(first_top, second_top), first_bottom)
-        } else {
-            Div::div(
-                Add::add(
-                    Mul::mul(first_top, &second_bottom),
-                    Mul::mul(second_top, &first_bottom),
-                ),
-                Mul::mul(first_bottom, second_bottom),
-            )
-        };
-        Some(Expr::sum(
-            children
-                .enumerate()
-                .filter(|(index, _)| *index != first_index && *index != second_index)
-                .map(|(_, term)| term.clone())
-                .chain(once(combined))
-                .collect(),
-        ))
-    }
-
     /// A finite quotient, optionally scaled by a finite literal, as its scaled
     /// numerator and its denominator.
     fn fraction(expression: &Expr) -> Option<(Expr, Expr)> {
@@ -356,27 +379,6 @@ impl Algebraic {
                 |coefficient| Expr::product(vec![coefficient.clone(), numerator.clone()]),
             ),
             denominator.clone(),
-        ))
-    }
-
-    /// The product with its manifest negative leading coefficient negated.
-    pub fn positive_argument(argument: &Expr) -> Option<Expr> {
-        let ExprView::Product(factors) = argument.view() else {
-            return None;
-        };
-        let first = factors.first()?;
-        if !first.as_number().is_some_and(Number::is_negative) {
-            return None;
-        }
-        let positive = Neg::neg(first);
-        // Native minimum-integer negation wraps; it cannot establish a positive prefix.
-        if !positive.as_number().is_some_and(Number::is_positive) {
-            return None;
-        }
-        Some(Expr::product(
-            once(positive)
-                .chain(factors.iter().skip(1).cloned())
-                .collect(),
         ))
     }
 }

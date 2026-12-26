@@ -10,6 +10,7 @@
 )]
 
 use core::{
+    iter::once,
     ptr::{eq, null},
     sync::atomic::{AtomicU32, AtomicUsize, Ordering},
 };
@@ -20,7 +21,7 @@ use num_anafis::Number;
 
 use crate::{collections::FixedMap, sync::Mutex};
 
-use super::{BuiltinFunction, Expr, Node, Polynomial, Postorder, StoredForm};
+use super::{BuiltinFunction, Expr, Node, Polynomial, Postorder, StoredForm, Visit};
 
 /// Number of lower payload bits reserved in `Stored::facts` (10 proven + 10
 /// refuted) and `Stored::settled` (up to 20 stage bits).
@@ -318,16 +319,21 @@ impl Facts {
         let order = Postorder::stored(root);
         let mut table = FixedMap::default();
         table.reserve(order.descendants().len());
-        for visit in order.descendants() {
-            let expression = visit.expression();
-            let facts = Self::of(expression, |operand| {
+        let mut last = Self::default();
+        for expression in order
+            .descendants()
+            .iter()
+            .map(Visit::expression)
+            .chain(once(root))
+        {
+            last = Self::of(expression, |operand| {
                 table.get(&operand.pointer()).copied().unwrap_or_default()
             });
-            table.insert(expression.pointer(), facts);
+            if expression != root {
+                table.insert(expression.pointer(), last);
+            }
         }
-        Self::of(root, |operand| {
-            table.get(&operand.pointer()).copied().unwrap_or_default()
-        })
+        last
     }
 
     /// The facts of one node from the facts of its children. Children
@@ -391,6 +397,7 @@ impl Facts {
         facts
     }
 
+    #[inline(never)]
     fn polynomial(polynomial: &Polynomial, child: impl Fn(&Expr) -> Self) -> Self {
         if polynomial
             .bases

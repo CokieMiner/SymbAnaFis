@@ -329,6 +329,7 @@ impl<'root> SubstitutionPass<'root> {
         }
     }
 
+    #[inline(never)]
     fn schedule_simple_poly(
         &mut self,
         input: &Cow<'root, Expr>,

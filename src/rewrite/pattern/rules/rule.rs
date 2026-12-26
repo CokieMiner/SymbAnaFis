@@ -141,76 +141,6 @@ impl RewriteRule {
         })
     }
 
-    /// The template nodes whose expansions can repeat.
-    ///
-    /// A `(template, input)` pair is expanded a second time only when the
-    /// template is reached through two parents, or when an ancestor is: a tree
-    /// reaches every node through one parent, so its pairs are unique. The set
-    /// therefore holds every node that is shared or lies below a shared node,
-    /// and a search caches only those.
-    fn repeats(order: &TemplateOrder<'_>) -> FixedSet<usize> {
-        let mut parents = vec![0_usize; order.descendants.len()];
-        for visit in order.descendants.iter().chain(once(&order.root)) {
-            for &child in &visit.children {
-                if let Some(count) = parents.get_mut(child) {
-                    *count = count.saturating_add(1);
-                }
-            }
-        }
-        let mut repeats = vec![false; order.descendants.len()];
-        for &child in &order.root.children {
-            if let Some(flag) = repeats.get_mut(child) {
-                *flag = parents.get(child).copied().unwrap_or(0) > 1;
-            }
-        }
-        let mut addresses = FixedSet::default();
-        // A parent finishes after its children, so a decreasing position visits
-        // every parent before the nodes it marks.
-        for (position, visit) in order.descendants.iter().enumerate().rev() {
-            let inherited = repeats.get(position).copied().unwrap_or(false);
-            for &child in &visit.children {
-                if let Some(flag) = repeats.get_mut(child) {
-                    *flag = inherited || parents.get(child).copied().unwrap_or(0) > 1;
-                }
-            }
-            if inherited {
-                addresses.insert(from_ref(visit.pattern.node()).addr());
-            }
-        }
-        addresses
-    }
-
-    /// The rigid operand templates among the pattern nodes, compiled with the
-    /// pattern's capture slots. An operand template of a sum or product without
-    /// sums or products of its own, other than a bare capture, is rigid: it
-    /// matches only the expression it instantiates to.
-    fn grounds(nodes: &[&Pattern], capture_names: &[Arc<str>]) -> Box<[(usize, Template)]> {
-        nodes
-            .iter()
-            .filter_map(|template| match template.node() {
-                PatternNode::Sum(operands) | PatternNode::Product(operands) => Some(operands),
-                PatternNode::Capture { .. }
-                | PatternNode::Exact(_)
-                | PatternNode::Function { .. }
-                | PatternNode::Div(..)
-                | PatternNode::Pow(..) => None,
-            })
-            .flatten()
-            .filter(|operand| !matches!(operand.node(), PatternNode::Capture { .. }))
-            .filter_map(|operand| {
-                let template = Template::compile(operand, capture_names).ok()?;
-                (!template
-                    .operands
-                    .iter()
-                    .chain(once(&template.root))
-                    .any(|operation| {
-                        matches!(operation, ReplacementOp::Sum(_) | ReplacementOp::Product(_))
-                    }))
-                .then_some((from_ref(operand.node()).addr(), template))
-            })
-            .collect()
-    }
-
     /// Apply the rule once, bottom-up, sharing each replacement on every edge to
     /// a shared node. Replacements are not matched again in this pass.
     ///
@@ -327,5 +257,75 @@ impl RewriteRule {
                     None
                 }
             })
+    }
+
+    /// The rigid operand templates among the pattern nodes, compiled with the
+    /// pattern's capture slots. An operand template of a sum or product without
+    /// sums or products of its own, other than a bare capture, is rigid: it
+    /// matches only the expression it instantiates to.
+    fn grounds(nodes: &[&Pattern], capture_names: &[Arc<str>]) -> Box<[(usize, Template)]> {
+        nodes
+            .iter()
+            .filter_map(|template| match template.node() {
+                PatternNode::Sum(operands) | PatternNode::Product(operands) => Some(operands),
+                PatternNode::Capture { .. }
+                | PatternNode::Exact(_)
+                | PatternNode::Function { .. }
+                | PatternNode::Div(..)
+                | PatternNode::Pow(..) => None,
+            })
+            .flatten()
+            .filter(|operand| !matches!(operand.node(), PatternNode::Capture { .. }))
+            .filter_map(|operand| {
+                let template = Template::compile(operand, capture_names).ok()?;
+                (!template
+                    .operands
+                    .iter()
+                    .chain(once(&template.root))
+                    .any(|operation| {
+                        matches!(operation, ReplacementOp::Sum(_) | ReplacementOp::Product(_))
+                    }))
+                .then_some((from_ref(operand.node()).addr(), template))
+            })
+            .collect()
+    }
+
+    /// The template nodes whose expansions can repeat.
+    ///
+    /// A `(template, input)` pair is expanded a second time only when the
+    /// template is reached through two parents, or when an ancestor is: a tree
+    /// reaches every node through one parent, so its pairs are unique. The set
+    /// therefore holds every node that is shared or lies below a shared node,
+    /// and a search caches only those.
+    fn repeats(order: &TemplateOrder<'_>) -> FixedSet<usize> {
+        let mut parents = vec![0_usize; order.descendants.len()];
+        for visit in order.descendants.iter().chain(once(&order.root)) {
+            for &child in &visit.children {
+                if let Some(count) = parents.get_mut(child) {
+                    *count = count.saturating_add(1);
+                }
+            }
+        }
+        let mut repeats = vec![false; order.descendants.len()];
+        for &child in &order.root.children {
+            if let Some(flag) = repeats.get_mut(child) {
+                *flag = parents.get(child).copied().unwrap_or(0) > 1;
+            }
+        }
+        let mut addresses = FixedSet::default();
+        // A parent finishes after its children, so a decreasing position visits
+        // every parent before the nodes it marks.
+        for (position, visit) in order.descendants.iter().enumerate().rev() {
+            let inherited = repeats.get(position).copied().unwrap_or(false);
+            for &child in &visit.children {
+                if let Some(flag) = repeats.get_mut(child) {
+                    *flag = inherited || parents.get(child).copied().unwrap_or(0) > 1;
+                }
+            }
+            if inherited {
+                addresses.insert(from_ref(visit.pattern.node()).addr());
+            }
+        }
+        addresses
     }
 }

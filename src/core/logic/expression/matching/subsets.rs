@@ -305,17 +305,15 @@ impl PartialSelection {
                 } => {
                     if denominator.get() == 1 {
                         Node::integer_power(&base, exponent.get())
-                    } else if let Ok(numerator) = i64::try_from(exponent.get()) {
-                        base.pow(Number::from_rational(RationalType::from_parts(
-                            numerator,
-                            denominator.get(),
-                        )))
-                    } else {
-                        let root = base.pow(Number::from_rational(RationalType::from_parts(
-                            1,
-                            denominator.get(),
-                        )));
+                    } else if let Ok(numerator) = i64::try_from(exponent.get())
+                        && let Some(power) = RationalType::from_parts(numerator, denominator.get())
+                    {
+                        base.pow(Number::from_rational(power))
+                    } else if let Some(unit) = RationalType::from_parts(1, denominator.get()) {
+                        let root = base.pow(Number::from_rational(unit));
                         Node::integer_power(&root, exponent.get())
+                    } else {
+                        Node::integer_power(&base, exponent.get())
                     }
                 }
                 RemainingOperand::Divisor(original) => {

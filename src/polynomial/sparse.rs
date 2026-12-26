@@ -160,6 +160,7 @@ impl SparsePolynomial {
 
     /// The sum of `addends` over their least common denominator, or `None`
     /// beyond native capacity.
+    #[inline(never)]
     pub fn sum(
         dimensions: usize,
         addends: &[&Self],
@@ -213,17 +214,17 @@ impl SparsePolynomial {
     /// `None` when a coefficient sum, the primitive part, or the content
     /// leaves native capacity.
     ///
-    /// A stable sort adds equal monomials in input order and merges presorted
-    /// runs, such as the terms of several addends; presorted input costs one
-    /// comparison per term. The content is the gcd of the sums, signed so
-    /// that the leading coefficient is positive.
+    /// Presorted input costs one comparison per term; otherwise equal
+    /// monomials are grouped by an unstable sort and summed in `i128` before
+    /// extracting the gcd of the sums, signed so that the leading coefficient
+    /// is positive.
     pub fn from_integers(
         dimensions: usize,
         mut terms: Vec<(Monomial, i128)>,
         denominator: NonZeroU64,
     ) -> Option<Self> {
         if !terms.is_sorted_by(|(left, _), (right, _)| left > right) {
-            terms.sort_by(|(left, _), (right, _)| right.cmp(left));
+            terms.sort_unstable_by(|(left, _), (right, _)| right.cmp(left));
         }
         let mut fits = true;
         terms.dedup_by(|(powers, value), (kept, sum)| {
@@ -362,7 +363,8 @@ impl SparsePolynomial {
     /// Apply an injective monomial map, restore the descending order, and
     /// move the sign of a negative leading coefficient into the content.
     /// `None` when the map declines or the content has no negation.
-    pub fn mapped(&self, mut map: impl FnMut(&Monomial) -> Option<Monomial>) -> Option<Self> {
+    #[inline(never)]
+    pub fn mapped(&self, map: &mut dyn FnMut(&Monomial) -> Option<Monomial>) -> Option<Self> {
         let mut terms = Vec::with_capacity(self.terms.len());
         for (powers, value) in &self.terms {
             terms.push((map(powers)?, *value));
@@ -507,7 +509,7 @@ impl SparsePolynomial {
         };
         let (numerator, reduced) = denominator.reduce(divisor);
         Some(Self {
-            content: RationalType::from_parts(i64::try_from(numerator).ok()?, reduced.get()),
+            content: RationalType::from_parts(i64::try_from(numerator).ok()?, reduced.get())?,
             terms: primitive,
             dimensions,
         })

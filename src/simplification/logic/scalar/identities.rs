@@ -84,61 +84,6 @@ impl Identities {
         }
     }
 
-    /// $\sqrt{b^{2n+r}z}=\lvert b\rvert^{n}\sqrt{b^{r}z}$ for every real
-    /// base $b$ with a stored integer power above one in the product, and
-    /// $\sqrt{\pm(p^2/q^2)z}=(p/q)\sqrt{\pm z}$ for an exact coefficient
-    /// whose numerator and denominator are perfect squares; the remainder
-    /// must be finite. The extracted factors are nonnegative, so their phase
-    /// is zero and the root of the product splits without a sign change.
-    fn extract_squares(factors: &[Expr], safety: DomainSafety) -> Option<Expr> {
-        let mut outside = Vec::new();
-        let mut inside = Vec::new();
-        for factor in factors {
-            if let ExprView::Pow(base, exponent) = factor.view()
-                && let Some((count, 1)) = exponent.exact_ratio()
-                && count > 1
-                && let facts = base.properties()
-                && Domain::admits(facts.get(Property::Real), safety)
-            {
-                let magnitude = if facts.get(Property::Nonnegative) == Truth::True {
-                    base.clone()
-                } else {
-                    base.abs()
-                };
-                outside.push(magnitude.pow(count >> 1));
-                if count & 1 == 1 {
-                    inside.push(base.clone());
-                }
-            } else if let Some((numerator, denominator)) = factor.exact_ratio()
-                && let Some(top_root) = NonZeroU64::new(numerator.unsigned_abs())
-                    .and_then(NonZeroU64Ext::perfect_square)
-                && let Some(bottom_root) =
-                    NonZeroU64::new(denominator).and_then(NonZeroU64Ext::perfect_square)
-                && let (Ok(top), Ok(bottom)) = (
-                    i64::try_from(top_root.get()),
-                    i64::try_from(bottom_root.get()),
-                )
-                && (top, bottom) != (1, 1)
-            {
-                outside.push(Div::div(Expr::number(top), Expr::number(bottom)));
-                if numerator < 0 {
-                    inside.push(Expr::number(-1));
-                }
-            } else {
-                inside.push(factor.clone());
-            }
-        }
-        if outside.is_empty() {
-            return None;
-        }
-        let remainder = Expr::product(inside);
-        if !Domain::admits(remainder.properties().get(Property::Finite), safety) {
-            return None;
-        }
-        outside.push(remainder.sqrt());
-        Some(Expr::product(outside))
-    }
-
     /// Use $\log_{b}(p^r)=r\log_{b}(p)$ for positive $p$ and real $r$.
     /// Even integer powers of real inputs retain their absolute value and pole.
     pub fn logarithm(expression: &Expr, safety: DomainSafety) -> Option<Expr> {
@@ -308,10 +253,107 @@ impl Identities {
         Some(if negative { Neg::neg(result) } else { result })
     }
 
+    /// $f(-a)=-f(a)$ for the odd and $f(-a)=f(a)$ for the even circular
+    /// and hyperbolic functions, for finite $a$ with a manifest negative
+    /// coefficient.
+    pub fn parity(expression: &Expr) -> Option<Expr> {
+        let ExprView::Function {
+            name,
+            args: [argument],
+        } = expression.view()
+        else {
+            return None;
+        };
+        let builtin = BuiltinFunction::of(name)?;
+        let odd = matches!(
+            builtin,
+            BuiltinFunction::Sin
+                | BuiltinFunction::Tan
+                | BuiltinFunction::Cot
+                | BuiltinFunction::Csc
+                | BuiltinFunction::Sinh
+                | BuiltinFunction::Tanh
+                | BuiltinFunction::Coth
+                | BuiltinFunction::Csch
+        );
+        let even = matches!(
+            builtin,
+            BuiltinFunction::Cos
+                | BuiltinFunction::Sec
+                | BuiltinFunction::Cosh
+                | BuiltinFunction::Sech
+        );
+        if !(odd || even) {
+            return None;
+        }
+        if argument.properties().get(Property::Finite) != Truth::True {
+            return None;
+        }
+        let positive = Algebraic::positive_argument(argument)?;
+        // The parity tables establish a unary builtin identity before construction.
+        let result = FunctionDefinition::construct(builtin.function(), vec![positive]);
+        Some(if odd { Neg::neg(result) } else { result })
+    }
+
+    /// $\sqrt{b^{2n+r}z}=\lvert b\rvert^{n}\sqrt{b^{r}z}$ for every real
+    /// base $b$ with a stored integer power above one in the product, and
+    /// $\sqrt{\pm(p^2/q^2)z}=(p/q)\sqrt{\pm z}$ for an exact coefficient
+    /// whose numerator and denominator are perfect squares; the remainder
+    /// must be finite. The extracted factors are nonnegative, so their phase
+    /// is zero and the root of the product splits without a sign change.
+    fn extract_squares(factors: &[Expr], safety: DomainSafety) -> Option<Expr> {
+        let mut outside = Vec::new();
+        let mut inside = Vec::new();
+        for factor in factors {
+            if let ExprView::Pow(base, exponent) = factor.view()
+                && let Some((count, 1)) = exponent.exact_ratio()
+                && count > 1
+                && let facts = base.properties()
+                && Domain::admits(facts.get(Property::Real), safety)
+            {
+                let magnitude = if facts.get(Property::Nonnegative) == Truth::True {
+                    base.clone()
+                } else {
+                    base.abs()
+                };
+                outside.push(magnitude.pow(count >> 1));
+                if count & 1 == 1 {
+                    inside.push(base.clone());
+                }
+            } else if let Some((numerator, denominator)) = factor.exact_ratio()
+                && let Some(top_root) = NonZeroU64::new(numerator.unsigned_abs())
+                    .and_then(NonZeroU64Ext::perfect_square)
+                && let Some(bottom_root) =
+                    NonZeroU64::new(denominator).and_then(NonZeroU64Ext::perfect_square)
+                && let (Ok(top), Ok(bottom)) = (
+                    i64::try_from(top_root.get()),
+                    i64::try_from(bottom_root.get()),
+                )
+                && (top, bottom) != (1, 1)
+            {
+                outside.push(Div::div(Expr::number(top), Expr::number(bottom)));
+                if numerator < 0 {
+                    inside.push(Expr::number(-1));
+                }
+            } else {
+                inside.push(factor.clone());
+            }
+        }
+        if outside.is_empty() {
+            return None;
+        }
+        let remainder = Expr::product(inside);
+        if !Domain::admits(remainder.properties().get(Property::Finite), safety) {
+            return None;
+        }
+        outside.push(remainder.sqrt());
+        Some(Expr::product(outside))
+    }
+
     /// The exact value at $\mathrm{phase}\cdot\pi/12$; poles return `None`.
     fn value(builtin: BuiltinFunction, phase_index: i64) -> Option<Expr> {
         let sine_value = Self::sine(phase_index);
-        let cosine = Self::sine(phase_index.saturating_add(6).checked_rem(24)?);
+        let cosine = Self::sine(phase_index.saturating_add(6).rem_euclid(24));
         if builtin == BuiltinFunction::Sin {
             Some(sine_value)
         } else if builtin == BuiltinFunction::Cos {
@@ -364,55 +406,22 @@ impl Identities {
         } else {
             return None;
         };
-        if 12_u64.checked_rem(denominator) != Some(0) {
-            return None;
-        }
-        // The accepted denominator divides 12, so period <=24 and reduced*scale <=132.
-        let divisor = i64::try_from(denominator).ok()?;
-        let period = divisor.checked_mul(2)?;
-        let reduced = numerator.rem_euclid(period);
-        reduced.checked_mul(12_i64.checked_div(divisor)?)
-    }
-
-    /// $f(-a)=-f(a)$ for the odd and $f(-a)=f(a)$ for the even circular
-    /// and hyperbolic functions, for finite $a$ with a manifest negative
-    /// coefficient.
-    pub fn parity(expression: &Expr) -> Option<Expr> {
-        let ExprView::Function {
-            name,
-            args: [argument],
-        } = expression.view()
-        else {
-            return None;
+        let scale = match denominator {
+            1 => 12_i64,
+            2 => 6,
+            3 => 4,
+            4 => 3,
+            6 => 2,
+            12 => 1,
+            _ => return None,
         };
-        let builtin = BuiltinFunction::of(name)?;
-        let odd = matches!(
-            builtin,
-            BuiltinFunction::Sin
-                | BuiltinFunction::Tan
-                | BuiltinFunction::Cot
-                | BuiltinFunction::Csc
-                | BuiltinFunction::Sinh
-                | BuiltinFunction::Tanh
-                | BuiltinFunction::Coth
-                | BuiltinFunction::Csch
-        );
-        let even = matches!(
-            builtin,
-            BuiltinFunction::Cos
-                | BuiltinFunction::Sec
-                | BuiltinFunction::Cosh
-                | BuiltinFunction::Sech
-        );
-        if !(odd || even) {
-            return None;
-        }
-        if argument.properties().get(Property::Finite) != Truth::True {
-            return None;
-        }
-        let positive = Algebraic::positive_argument(argument)?;
-        // The parity tables establish a unary builtin identity before construction.
-        let result = FunctionDefinition::construct(builtin.function(), vec![positive]);
-        Some(if odd { Neg::neg(result) } else { result })
+        // Since `denominator * scale == 12`, shifting `numerator` by 24 shifts
+        // the angle by `2 * scale * pi`, a full multiple of `2 * pi`.
+        Some(
+            numerator
+                .rem_euclid(24)
+                .saturating_mul(scale)
+                .rem_euclid(24),
+        )
     }
 }

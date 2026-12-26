@@ -2,10 +2,13 @@
 name = "symb_anafis"
 version = "0.9.0"
 edition = "2024"
+rust-version = "1.96"
 authors = ["CokieMiner"]
 description = "Fast symbolic math engine for Rust"
 license = "Apache-2.0"
 repository = "https://github.com/CokieMiner/SymbAnaFis"
+documentation = "https://docs.rs/symb_anafis"
+readme = "README.md"
 keywords = [
     "symbolic",
     "differentiation",
@@ -28,6 +31,9 @@ include = [
 ]
 
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lib]
 name = "symb_anafis"
 crate-type = ["rlib"]
@@ -36,8 +42,8 @@ crate-type = ["rlib"]
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
 foldhash = { version = "0.2.0", default-features = false }
 num-traits = { version = "0.2.19", optional = true, default-features = false }
-num_anafis = { path = "../NumAnaFis", default-features = false }
-ntt_anafis = { path = "../NTTAnaFis", default-features = false }
+num_anafis = { path = "../NumAnaFis", version = "0.1.0", default-features = false }
+ntt_anafis = { path = "../NTTAnaFis", version = "0.1.0", default-features = false }
 rayon = { version = "1.12.0", optional = true, default-features = false }
 
 

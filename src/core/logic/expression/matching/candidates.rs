@@ -118,7 +118,7 @@ impl AlgebraicOperands {
                 .pow(Number::from_rational(RationalType::from_parts(
                     count,
                     slot.denominator.get(),
-                )))
+                )?))
         };
         Some((
             projected,
@@ -196,7 +196,7 @@ impl WeightedOperand {
                 .pow(Number::from_rational(RationalType::from_parts(
                     i64::try_from(units).ok()?,
                     self.denominator.get(),
-                )))
+                )?))
         };
         Some((
             base,

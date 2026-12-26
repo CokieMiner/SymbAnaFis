@@ -38,11 +38,12 @@ proptest! {
         let scaled_denominator = denominator
             .checked_mul(factor)
             .expect("the generated rational denominator is bounded");
-        let first = Expr::number(Number::from_rational(RationalType::new(numerator, denominator)));
-        let second = Expr::number(Number::from_rational(RationalType::new(
-            scaled_numerator,
-            scaled_denominator,
-        )));
+        let first = Expr::number(Number::from_rational(
+            RationalType::new(numerator, denominator).expect("valid rational"),
+        ));
+        let second = Expr::number(Number::from_rational(
+            RationalType::new(scaled_numerator, scaled_denominator).expect("valid rational"),
+        ));
         prop_assert_eq!(first, second);
     }
 

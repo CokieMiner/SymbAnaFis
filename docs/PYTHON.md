@@ -7,8 +7,8 @@ does not export standalone mathematical functions.
 
 ## Build and verification
 
-From the repository root, with the same sibling NumAnaFis checkout used by the
-Rust crate:
+From the repository root, with the sibling `NumAnaFis`, `NTTAnaFis`, and
+`CoreAnaFis` checkouts (or published crates) used by the Rust crate:
 
 ```sh
 python -m venv .venv

@@ -75,7 +75,7 @@ proptest! {
             observed.fetch_add(1, Ordering::Relaxed);
             captures.get("a").map_or_else(|| Expr::number(0), Expr::exp)
         })))?;
-        let input = x.pow(Number::from_rational(RationalType::new(copies, 2)));
+        let input = x.pow(Number::from_rational(RationalType::new(copies, 2).expect("valid rational")));
         prop_assert_eq!(rule.apply_all(&input, 1, None)?, x.exp().pow(copies));
         prop_assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
@@ -119,7 +119,7 @@ proptest! {
             0 => (Add::add(x, y), Add::add(Mul::mul(factor.clone(), x), Mul::mul(factor, y))),
             1 => (Mul::mul(2, x), Mul::mul(Expr::number(count), x)),
             2 => (x.pow(2), x.pow(count)),
-            3 => (x.sqrt(), x.pow(Number::from_rational(RationalType::new(count, 2)))),
+            3 => (x.sqrt(), x.pow(Number::from_rational(RationalType::new(count, 2).expect("valid rational")))),
             _ => (Div::div(Expr::number(1), x), Div::div(Expr::number(1), x.pow(count))),
         };
         let calls = Arc::new(AtomicUsize::new(0));
@@ -194,7 +194,7 @@ proptest! {
         let output = context.register_function("output", UserFunction::new(1..=1)).expect("unbound function");
         let capture = Pattern::capture("a", Some(Arc::new(move |node| *node == wanted)));
         let rule = RewriteRule::new(capture.pow(2), Pattern::apply(output.clone(), vec![capture]).expect("unary template")).expect("bound capture");
-        let input = x.pow(Expr::number(Number::from_rational(RationalType::new(whole.saturating_mul(2).saturating_add(1), 2))));
+        let input = x.pow(Expr::number(Number::from_rational(RationalType::new(whole.saturating_mul(2).saturating_add(1), 2).expect("valid rational"))));
         let replacement = output.call(vec![root.clone()]).expect("unary call").pow(whole);
         prop_assert_eq!(rule.apply_all(&input, usize::MAX, None), Ok(Mul::mul(replacement, root)));
     }

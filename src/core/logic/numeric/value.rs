@@ -57,12 +57,6 @@ impl NumericValue {
         &self.0
     }
 
-    /// Extract the underlying `Number`.
-    #[must_use]
-    pub const fn into_value(self) -> Number {
-        self.0
-    }
-
     /// The exact imaginary unit stored by the dedicated DAG variant.
     pub const fn imaginary_unit() -> &'static Self {
         &IMAGINARY_UNIT
@@ -377,6 +371,18 @@ impl PartialEq for NumericValue {
 }
 
 impl Eq for NumericValue {}
+
+impl PartialOrd for NumericValue {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NumericValue {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.compare(other)
+    }
+}
 
 impl Hash for NumericValue {
     fn hash<HasherType: Hasher>(&self, state: &mut HasherType) {

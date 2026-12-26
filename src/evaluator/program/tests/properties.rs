@@ -33,7 +33,7 @@ proptest! {
             .saturating_mul(square_x)
             .saturating_add(i64::from(b).saturating_mul(x_i64).saturating_mul(y_i64))
             .saturating_add(i64::from(c).saturating_mul(square_y));
-        let expected = Number::from_rational(RationalType::new(expected_numerator, square_y.checked_add(1).expect("small positive denominator")));
+        let expected = Number::from_rational(RationalType::new(expected_numerator, square_y.checked_add(1).expect("small positive denominator")).expect("valid rational"));
         let mut exact = Compiled::<Number>::compile(&expression, &[x, y]).expect("closed expression");
         let actual = exact.evaluate(&[Number::from_int(x_i64), Number::from_int(y_i64)]).expect("complete row");
         prop_assert_eq!(&actual, &expected);

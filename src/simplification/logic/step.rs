@@ -79,17 +79,8 @@ impl<'step> PreparedStep<'step> {
             }
             SimplificationStep::Algebraic => {
                 let mut work = PolynomialWork::new(limits.polynomial);
-                Postorder::settled(expression, stage).map(|node| {
-                    let direct = Algebraic::cancel(node, safety)
-                        .or_else(|| Powers::combine(node, safety))
-                        .or_else(|| Algebraic::combine_fractions(node))
-                        .or_else(|| Algebraic::absolute(node));
-                    let candidate = direct.as_ref().unwrap_or(node);
-                    Ok::<_, SimplifyError>(
-                        Algebraic::polynomial_cancellation(candidate, safety, &mut work)?
-                            .or(direct),
-                    )
-                })?
+                Postorder::settled(expression, stage)
+                    .map(|node| Self::algebraic_step(node, safety, &mut work))?
             }
             SimplificationStep::Roots => Postorder::settled(expression, stage).map(|node| {
                 Ok::<_, SimplifyError>(
@@ -154,6 +145,34 @@ impl<'step> PreparedStep<'step> {
             return Ok(factored);
         }
         Ok(result)
+    }
+
+    #[inline]
+    fn algebraic_step(
+        node: &Expr,
+        safety: DomainSafety,
+        work: &mut PolynomialWork,
+    ) -> Result<Option<Expr>, SimplifyError> {
+        let direct = match node.view() {
+            ExprView::Product(_) | ExprView::Div(..) | ExprView::Pow(..) => {
+                Algebraic::cancel(node, safety).or_else(|| Powers::combine(node, safety))
+            }
+            ExprView::Sum(_) => Algebraic::combine_fractions(node),
+            ExprView::Function { .. } => Algebraic::absolute(node),
+            ExprView::Number(_)
+            | ExprView::ImaginaryUnit
+            | ExprView::Pi
+            | ExprView::Euler
+            | ExprView::Symbol(_)
+            | ExprView::Derivative { .. } => return Ok(None),
+        };
+        let candidate = direct.as_ref().unwrap_or(node);
+        if matches!(candidate.view(), ExprView::Div(..))
+            && let Some(reduced) = Algebraic::polynomial_cancellation(candidate, safety, work)?
+        {
+            return Ok(Some(reduced));
+        }
+        Ok(direct)
     }
 
     const fn stage_bit(&self, minimize: bool) -> Option<SettledStage> {

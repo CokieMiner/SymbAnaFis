@@ -401,6 +401,7 @@ impl<'state> Zippel<'state> {
 impl Newton {
     /// Add one image to the Newton form $h + c q$, where $q$ is the product of
     /// $x - \alpha$ over the earlier points, and report whether it changed.
+    #[inline(never)]
     fn update(
         &mut self,
         field: PrimeField,

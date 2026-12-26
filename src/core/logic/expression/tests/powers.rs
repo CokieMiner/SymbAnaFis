@@ -26,11 +26,11 @@ proptest! {
             5 => Expr::i(),
             _ => Expr::number(value),
         };
-        let half = Number::from_rational(RationalType::new(1, 2));
+        let half = Number::from_rational(RationalType::new(1, 2).expect("valid rational"));
         prop_assert_eq!(base.sqrt(), base.pow(half));
         let input = Number::from_float(f64::from(i32::try_from(value).expect("the generated value fits i32")));
         let literal = Expr::number(input);
-        prop_assert_eq!(literal.sqrt(), literal.pow(Number::from_rational(RationalType::new(1, 2))));
+        prop_assert_eq!(literal.sqrt(), literal.pow(Number::from_rational(RationalType::new(1, 2).expect("valid rational"))));
     }
 
     #[test]
@@ -48,7 +48,7 @@ proptest! {
         let mut total = RationalType::from_integer(0);
         let mut factors = Vec::new();
         for &(numerator, denominator) in &exponents {
-            let exponent = RationalType::from_parts(numerator, denominator);
+            let exponent = RationalType::from_parts(numerator, denominator).expect("nonzero denominator");
             total = total.checked_add(&exponent).expect("small exponents add exactly");
             factors.push(base.pow(Number::from_rational(exponent)));
         }
@@ -71,7 +71,7 @@ proptest! {
         prop_assert_eq!(argument.log(10), argument.log10());
         prop_assert_eq!(argument.log(Expr::e()), argument.ln());
         let a = Pattern::capture("a", None);
-        let half = Number::from_rational(RationalType::new(1, 2));
+        let half = Number::from_rational(RationalType::new(1, 2).expect("valid rational"));
         let rule = RewriteRule::new(a.pow(Expr::number(half)), a.exp()).expect("the replacement capture is bound");
         prop_assert_eq!(rule.apply_all(&argument.sqrt(), usize::MAX, None), Ok(argument.exp()));
         let inverse = RewriteRule::new(Pattern::exact(Expr::e()).pow(&a), a.sqrt()).expect("the replacement capture is bound");
@@ -82,8 +82,8 @@ proptest! {
     fn negative_exact_exponents_use_positive_denominators(numerator in 1_i64..=20, denominator in 1_u64..=12) {
         let context = Context::new()?;
         let x = context.symb("x")?;
-        let positive = Number::from_rational(RationalType::from_parts(numerator, denominator));
-        let negative = Number::from_rational(RationalType::from_parts(numerator.saturating_neg(), denominator));
+        let positive = Number::from_rational(RationalType::from_parts(numerator, denominator).expect("nonzero denominator"));
+        let negative = Number::from_rational(RationalType::from_parts(numerator.saturating_neg(), denominator).expect("nonzero denominator"));
         let result = x.pow(negative);
         prop_assert_eq!(&result, &Div::div(Expr::number(1), x.pow(positive)));
         let explicit = matches!(result.view(), ExprView::Div(unit, _) if unit.is_one_num());
@@ -103,7 +103,7 @@ proptest! {
         prop_assert_eq!(Div::div(Div::div(&x, &y), &z), Div::div(&x, Mul::mul(&y, &z)));
         prop_assert_eq!(Mul::mul(&x, &y).pow(power), Mul::mul(x.pow(power), y.pow(power)));
         prop_assert_eq!(Div::div(&x, &y).pow(power), Div::div(x.pow(power), y.pow(power)));
-        prop_assert_eq!(x.sqrt().pow(power), x.pow(Number::from_rational(RationalType::from_parts(power, 2))));
+        prop_assert_eq!(x.sqrt().pow(power), x.pow(Number::from_rational(RationalType::from_parts(power, 2).expect("nonzero denominator"))));
     }
 
     #[test]
@@ -148,7 +148,7 @@ proptest! {
     fn minimum_signed_exponents_use_positive_blocks(denominator in 1_u64..=19) {
         let context = Context::new()?;
         let x = context.symb("x")?;
-        let result = x.pow(Number::from_rational(RationalType::from_parts(i64::MIN, denominator)));
+        let result = x.pow(Number::from_rational(RationalType::from_parts(i64::MIN, denominator).expect("nonzero denominator")));
         let valid = result.fold(true, |valid, expression| valid && !matches!(expression.view(),
             ExprView::Pow(_, exponent) if exponent.as_number().is_some_and(Number::is_negative)));
         prop_assert!(valid);
@@ -202,7 +202,7 @@ proptest! {
     ) {
         proptest::prop_assume!(base != 0);
         let literal = Expr::number(base);
-        let root = literal.pow(Number::from_rational(RationalType::from_parts(1, denominator)));
+        let root = literal.pow(Number::from_rational(RationalType::from_parts(1, denominator).expect("nonzero denominator")));
         let repeated = vec![root.clone(); usize::try_from(numerator).expect("bounded small positive exponent")];
         let left_grouped = repeated
             .iter()
@@ -211,7 +211,7 @@ proptest! {
             .expect("at least two factors");
         let flat = Expr::product(repeated);
         let powered = root.pow(numerator);
-        let rational = literal.pow(Number::from_rational(RationalType::from_parts(numerator, denominator)));
+        let rational = literal.pow(Number::from_rational(RationalType::from_parts(numerator, denominator).expect("nonzero denominator")));
         prop_assert_eq!(&flat, &left_grouped);
         prop_assert_eq!(&flat, &powered);
         prop_assert_eq!(flat, rational);
@@ -253,7 +253,9 @@ fn root_branches_approximate_exponents_and_unknown_signs_remain_distinct() {
     assert_ne!(x.sqrt(), x.pow(0.5));
     assert_ne!(
         Expr::number(-8).cbrt(),
-        Expr::number(-8).pow(Number::from_rational(RationalType::new(1, 3)))
+        Expr::number(-8).pow(Number::from_rational(
+            RationalType::new(1, 3).expect("valid rational"),
+        ))
     );
     assert_eq!(Expr::i().pow(2).sqrt(), Expr::i());
     assert_ne!(Expr::i().pow(2).sqrt(), Expr::i().abs());
@@ -288,7 +290,7 @@ fn nested_power_capacity_zero_exclusions_and_fractional_branches_stay_explicit()
         if inner == &zero_power && exponent == &Expr::number(2))
     );
     let cube = x.pow(3);
-    let third = Number::from_rational(RationalType::new(1, 3));
+    let third = Number::from_rational(RationalType::new(1, 3).expect("valid rational"));
     assert!(
         matches!(cube.pow(third.clone()).view(), ExprView::Pow(inner, _)
         if inner == &cube)
@@ -298,7 +300,9 @@ fn nested_power_capacity_zero_exclusions_and_fractional_branches_stay_explicit()
     assert_eq!(fractional.pow(3), x.to_expr());
     assert_eq!(
         fractional.pow(2),
-        x.pow(Number::from_rational(RationalType::new(2, 3)))
+        x.pow(Number::from_rational(
+            RationalType::new(2, 3).expect("valid rational"),
+        ))
     );
     let approximate = x.pow(2.0);
     assert!(matches!(approximate.pow(3).view(), ExprView::Pow(inner, _)
@@ -340,32 +344,47 @@ fn literal_root_associativity_and_overflow_boundaries() {
     );
     assert_eq!(root2.pow(3), expected);
 
-    let three_halves = Number::from_rational(RationalType::new(3, 2));
+    let three_halves = Number::from_rational(RationalType::new(3, 2).expect("valid rational"));
     assert_eq!(
         Expr::number(-1).pow(three_halves.clone()),
         Neg::neg(Expr::i())
     );
     assert_eq!(Expr::number(4).pow(three_halves.clone()), Expr::number(8));
     assert_eq!(
-        Expr::number(Number::from_rational(RationalType::new(1, 4))).pow(three_halves),
-        Expr::number(Number::from_rational(RationalType::new(1, 8)))
+        Expr::number(Number::from_rational(
+            RationalType::new(1, 4).expect("valid rational"),
+        ))
+        .pow(three_halves),
+        Expr::number(Number::from_rational(
+            RationalType::new(1, 8).expect("valid rational"),
+        ))
     );
     assert_eq!(
-        Expr::number(4).pow(Number::from_rational(RationalType::new(3, 4))),
+        Expr::number(4).pow(Number::from_rational(
+            RationalType::new(3, 4).expect("valid rational"),
+        )),
         Mul::mul(
             Expr::number(2),
-            Expr::number(4).pow(Number::from_rational(RationalType::new(1, 4))),
+            Expr::number(4).pow(Number::from_rational(
+                RationalType::new(1, 4).expect("valid rational"),
+            )),
         )
     );
     assert_eq!(
-        Expr::number(-1).pow(Number::from_rational(RationalType::new(3, 4))),
+        Expr::number(-1).pow(Number::from_rational(
+            RationalType::new(3, 4).expect("valid rational"),
+        )),
         Mul::mul(
             Expr::i(),
-            Expr::number(-1).pow(Number::from_rational(RationalType::new(1, 4))),
+            Expr::number(-1).pow(Number::from_rational(
+                RationalType::new(1, 4).expect("valid rational"),
+            )),
         )
     );
 
-    let overflow_power = Expr::number(2).pow(Number::from_rational(RationalType::new(200, 3)));
+    let overflow_power = Expr::number(2).pow(Number::from_rational(
+        RationalType::new(200, 3).expect("valid rational"),
+    ));
     assert!(matches!(overflow_power.view(), ExprView::Pow(..)));
 
     let context = Context::new().expect("context");

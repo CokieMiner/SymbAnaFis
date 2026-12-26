@@ -19,7 +19,7 @@ extension-module = ["pyo3/extension-module"]
 [dependencies]
 pyo3 = "0.30.1"
 symb_anafis = { path = "../..", features = ["std", "native_jit", "rayon"] }
-num_anafis = { path = "../../../NumAnaFis", features = ["std"] }
+num_anafis = { path = "../../../NumAnaFis", version = "0.1.0", features = ["std"] }
 
 [lints.rust]
 unsafe_code = "deny"

@@ -215,7 +215,7 @@ impl Normalization {
                             .captures
                             .get(name)
                             .map_or_else(Box::default, |(_, conditions)| {
-                                conditions.as_slice().into()
+                                conditions.iter().map(Arc::clone).collect()
                             });
                         Pattern::from_node(PatternNode::Capture {
                             name: Arc::clone(name),

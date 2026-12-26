@@ -1,0 +1,93 @@
+name: SymbAnaFis workspace
+description: >-
+  Checks out CoreAnaFis, NTTAnaFis, and NumAnaFis beside SymbAnaFis and writes
+  the workspace manifest they share locally. SymbAnaFis must already be checked
+  out under the path SymbAnaFis.
+
+inputs:
+  core-repository:
+    description: GitHub repository of CoreAnaFis.
+    default: CokieMiner/CoreAnaFis
+  core-ref:
+    description: Branch, tag, or commit of CoreAnaFis.
+    default: main
+  ntt-repository:
+    description: GitHub repository of NTTAnaFis.
+    default: CokieMiner/NTTAnaFis
+  ntt-ref:
+    description: Branch, tag, or commit of NTTAnaFis.
+    default: main
+  num-repository:
+    description: GitHub repository of NumAnaFis.
+    default: CokieMiner/NumAnaFis
+  num-ref:
+    description: Branch, tag, or commit of NumAnaFis.
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.core-repository }}
+        ref: ${{ inputs.core-ref }}
+        path: CoreAnaFis
+
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.ntt-repository }}
+        ref: ${{ inputs.ntt-ref }}
+        path: NTTAnaFis
+
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.num-repository }}
+        ref: ${{ inputs.num-ref }}
+        path: NumAnaFis
+
+    - name: Write workspace manifest
+      shell: bash
+      run: |
+        cat > Cargo.toml <<'EOF'
+        [workspace]
+        resolver = "3"
+        members = [
+          "CoreAnaFis",
+          "NTTAnaFis",
+          "NumAnaFis",
+          "SymbAnaFis",
+          "SymbAnaFis/bindings/python",
+        ]
+        default-members = ["SymbAnaFis"]
+
+        [workspace.lints.rust]
+        unsafe_code = "deny"
+        missing_docs = "deny"
+        let_underscore_drop = "deny"
+        missing_copy_implementations = "deny"
+        missing_debug_implementations = "deny"
+        unused_results = "deny"
+        variant_size_differences = "deny"
+        trivial_casts = "deny"
+        trivial_numeric_casts = "deny"
+        unexpected_cfgs = { level = "deny", check-cfg = ['cfg(miri)'] }
+
+        [workspace.lints.rustdoc]
+        broken_intra_doc_links = "deny"
+
+        [workspace.lints.clippy]
+        all = { level = "deny", priority = -1 }
+        pedantic = { level = "deny", priority = -1 }
+        nursery = { level = "deny", priority = -1 }
+
+        [profile.release]
+        lto = true
+        codegen-units = 1
+        strip = true
+
+        [profile.test.package.core_anafis]
+        opt-level = 2
+
+        [profile.test.package.ntt_anafis]
+        opt-level = 2
+        EOF

@@ -274,12 +274,12 @@ Bodies must terminate and obey their declared dependencies. Recursive body defin
 | --- | --- | --- |
 | `Number` | `EvaluationValue` | Backend integer and rational arithmetic, floating components, and supported complex promotion. |
 | `Real` | `EvaluationValue` | Backend real arithmetic and real function domains. |
-| `Complex` | `EvaluationValue` | Backend multiprecision complex scalar arithmetic and function domains. |
+| `Complex` | `EvaluationValue` | Exact integer/rational or floating complex arithmetic and principal-branch domains via `NumAnaFis`. |
 | `f64`, `f32` | `EvaluationValue`, `NativeScalar`, `WasmScalar` | Hardware IEEE-754 real arithmetic, algebraic float optimizations, SIMD/FMA VM and JIT execution, and `.wasm` export. Non-real stored literals are rejected. |
 | `Complex<f64>`, `Complex<f32>` | `EvaluationValue`, `NativeScalar` | Fixed-layout complex arithmetic via `NumAnaFis` compensated kernels, supporting VM and native JIT execution. |
 | Custom `EvaluationValue` | `EvaluationValue` | A commutative `Numeric` implementation with a fallible conversion from `Number`. |
 
-`EvaluationValue::from_number` supplies literal conversion; `Numeric` supplies arithmetic and mathematical functions. Unsupported literal domains or capacities return `None`. Compatible generic code can select a backend without changing the expression:
+`EvaluationValue::from_number` supplies literal conversion; `Numeric` supplies arithmetic and mathematical functions. Unsupported literal domains or capacities return `None`. In `NumAnaFis` 0.1, `elliptic_k`, `elliptic_e`, `lambertw`, `hermite`, `assoc_legendre`, and `besselj`/`bessely`/`besseli`/`besselk` provide proved real-domain native kernels only, so off-axis complex inputs evaluate to `NaN` in native backends. Compatible generic code can select a backend without changing the expression:
 
 ```rust
 use symb_anafis::{

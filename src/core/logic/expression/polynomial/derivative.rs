@@ -14,7 +14,7 @@ use num_anafis::Number;
 use super::{Expr, Node, NumericValue, Polynomial, Powers, Projection};
 
 /// Direct-mapped stack cache slots for scaled literal coefficients `(coeff, exponent)`.
-const SCALE_CACHE_SLOTS: usize = 64;
+const SCALE_CACHE_SLOTS: usize = 32;
 
 /// A stack cache of scaled coefficients keyed by `(coefficient_ptr, exponent)`.
 type ScaleCache = [(*const Node, u32, Option<Expr>); SCALE_CACHE_SLOTS];
@@ -35,6 +35,7 @@ impl Polynomial {
     /// distinct powers and keeps the others as products beside them; that sum
     /// is built here directly, without hashing or comparing bases. Otherwise
     /// canonical sum construction builds it from the products.
+    #[inline(never)]
     #[expect(
         clippy::as_conversions,
         reason = "stored base positions are `u32` and widen losslessly to indices of the base table and the per-base tables beside it"

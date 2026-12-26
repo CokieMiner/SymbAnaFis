@@ -145,10 +145,12 @@ impl FunctionDefinition {
                 }
             }
             (BuiltinFunction::Sqrt, [argument]) if matches!(argument.node(), Node::Euler) => {
-                return Self::construct(
-                    BuiltinFunction::Exp.function(),
-                    vec![Expr::number(Number::from_rational(RationalType::new(1, 2)))],
-                );
+                if let Some(half) = RationalType::from_parts(1, 2) {
+                    return Self::construct(
+                        BuiltinFunction::Exp.function(),
+                        vec![Expr::number(Number::from_rational(half))],
+                    );
+                }
             }
             (BuiltinFunction::Ln, [argument]) if matches!(argument.node(), Node::Euler) => {
                 return Expr::number(1);

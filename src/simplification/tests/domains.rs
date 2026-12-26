@@ -80,7 +80,9 @@ fn float_payloads_and_approximate_exponents_do_not_acquire_exact_representations
     assert_eq!(simplify(&sequence, &approximate_zero), approximate_zero);
     let signed_zero = Expr::number(-0.0) / x.exp();
     assert_eq!(simplify(&sequence, &signed_zero), signed_zero);
-    let half = Expr::number(Number::from_rational(RationalType::new(1, 2)));
+    let half = Expr::number(Number::from_rational(
+        RationalType::new(1, 2).expect("valid rational"),
+    ));
     let nested = x.pow(&half).pow(&half);
     assert_eq!(simplify(&sequence, &nested), nested);
 }

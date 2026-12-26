@@ -1,9 +1,6 @@
 //! Exact Python integers and fractions, approximate floats, and scalar complex components.
 
-use core::{
-    num::NonZeroU64,
-    ops::{Add, Div, Mul, Neg, Sub},
-};
+use core::ops::{Add, Div, Mul, Neg, Sub};
 
 use num_anafis::RationalType;
 use pyo3::{
@@ -64,13 +61,10 @@ impl NativeNumber {
         if value.is_instance(fraction)? {
             let numerator = value.getattr("numerator")?.extract::<i64>()?;
             let denominator = value.getattr("denominator")?.extract::<u64>()?;
-            let positive = NonZeroU64::new(denominator).ok_or_else(|| {
+            let ratio = RationalType::from_parts(numerator, denominator).ok_or_else(|| {
                 PyZeroDivisionError::new_err("a rational denominator must be positive")
             })?;
-            return Ok(Number::from_rational(RationalType::from_parts(
-                numerator,
-                positive.get(),
-            )));
+            return Ok(Number::from_rational(ratio));
         }
         Err(PyTypeError::new_err(
             "expected Number, int, float, complex, or fractions.Fraction",

@@ -156,7 +156,7 @@ proptest! {
         let groups = i64::from(numerator_power.saturating_add(denominator_power));
         let coefficient = 1_i64.checked_shl(numerator_power).expect("at most ten bits");
         let input = Expr::product(vec![Expr::number(coefficient), x.pow(groups.saturating_mul(2))]);
-        let expected_coefficient = Number::from_rational(RationalType::from_parts(1, 1_u64.checked_shl(denominator_power).expect("at most 63 bits")));
+        let expected_coefficient = Number::from_rational(RationalType::from_parts(1, 1_u64.checked_shl(denominator_power).expect("at most 63 bits")).expect("nonzero denominator"));
         let result = Substitution::new(Expr::product(vec![Expr::number(2), x.pow(2)]), u.into()).apply_all(&input);
         prop_assert_eq!(result, Expr::product(vec![Expr::number(expected_coefficient), u.pow(groups)]));
     }

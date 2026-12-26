@@ -35,6 +35,7 @@ struct PowerGroup {
 
 impl Powers {
     /// Combine powers only when their logarithmic definitions have the same branch.
+    #[inline(never)]
     pub fn combine(expression: &Expr, safety: DomainSafety) -> Option<Expr> {
         match expression.view() {
             ExprView::Product(factors) => Self::combine_product(factors, safety)
@@ -115,7 +116,7 @@ impl Powers {
             let (scale, reduced) =
                 NonZeroU64::new(count.unsigned_abs())?.cofactors(NonZeroU64::new(denominator)?);
             let total = numerator.checked_mul(i64::try_from(scale.get()).ok()?)?;
-            let power = Number::from_rational(RationalType::from_parts(total, reduced.get()));
+            let power = Number::from_rational(RationalType::from_parts(total, reduced.get())?);
             return Some(base.abs().pow(power));
         }
         let positive = Domain::admits(facts.get(Property::Positive), safety);

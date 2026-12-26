@@ -192,7 +192,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
 }
 ```
 
-Literal identity preserves representation: integers and floats remain distinct, as do float zeros with different signs and NaNs with different payloads. This differs from the numeric equality provided by the backend. Normalization omits only the exact identities `0` and `1`: `1.0*x` and `x + 0.0` keep their approximate literal, a substitution matched with an approximate scale keeps that scale, and rendering shows an approximate unit coefficient (`1*x`).
+Literal identity preserves representation: integers and floats remain distinct, as do float zeros with different signs and NaNs with different payloads. This differs from the numeric equality provided by the backend. Normalization omits only the exact identities `0` and `1`: `1.0*x` and `x + 0.0` keep their approximate literal, a substitution matched with an approximate scale keeps that scale, and rendering shows an approximate unit coefficient (`1.0*x`).
 
 #### Evaluation during construction
 
@@ -357,7 +357,7 @@ The receiver follows these conventions:
 | `x.assoc_legendre(l,m)` | $P_l^m(x)$ |
 | `z.lambertw(k)` | $W_k(z)$ |
 
-`lambertw` takes the branch explicitly; there are no separate branch methods or public `ynm` alias. Numerical evaluation and projections of discrete parameters follow the NumAnaFis backend; symbolic construction does not validate every mathematical domain.
+`lambertw` takes the branch explicitly; there are no separate branch methods or public `ynm` alias. Numerical evaluation and projections of discrete parameters follow the `NumAnaFis` backend; symbolic construction does not validate every mathematical domain. In `NumAnaFis` 0.1, `elliptic_k`, `elliptic_e`, `lambertw`, `hermite`, `assoc_legendre`, and `bessel*` provide proved real-domain native kernels only, so off-axis complex calls remain symbolic during construction and evaluate to `NaN` in native numeric backends.
 
 #### Known function identities
 

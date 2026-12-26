@@ -94,7 +94,7 @@ impl PolynomialGcd {
         // Unit and zero strides leave every exponent, so the pair is its own
         // deflation and is not copied.
         let deflated = if strides.iter().any(|&stride| stride > 1) {
-            let deflate = |powers: &Monomial| {
+            let mut deflate = |powers: &Monomial| {
                 Some(Monomial::from_fn(dimensions, |index| {
                     let power = powers.power(index);
                     strides
@@ -104,7 +104,7 @@ impl PolynomialGcd {
                 }))
             };
             let (Some(left_deflated), Some(right_deflated)) =
-                (left.mapped(deflate), right.mapped(deflate))
+                (left.mapped(&mut deflate), right.mapped(&mut deflate))
             else {
                 return Ok(None);
             };

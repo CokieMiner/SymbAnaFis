@@ -73,9 +73,9 @@ proptest! {
 
     #[test]
     fn exact_rational_pi_angles_are_periodic_and_keep_their_exact_values(numerator in -10_000_i64..=10_000, denominator in prop_oneof![Just(1_u64), Just(2), Just(3), Just(4), Just(6), Just(12)]) {
-        let angle = Mul::mul(Expr::number(Number::from_rational(RationalType::from_parts(numerator, denominator))), Expr::pi());
+        let angle = Mul::mul(Expr::number(Number::from_rational(RationalType::from_parts(numerator, denominator).expect("nonzero denominator"))), Expr::pi());
         let period = 2_i64.saturating_mul(i64::try_from(denominator).expect("small denominator"));
-        let shifted = Mul::mul(Expr::number(Number::from_rational(RationalType::from_parts(numerator.saturating_add(period), denominator))), Expr::pi());
+        let shifted = Mul::mul(Expr::number(Number::from_rational(RationalType::from_parts(numerator.saturating_add(period), denominator).expect("nonzero denominator"))), Expr::pi());
         let program = SimplificationSequence::new().then(SimplificationStep::Trigonometric)
             .score_with(|expression| expression.fold(0_usize, |count, node| count.saturating_add(usize::from(
                 matches!(node.view(), ExprView::Function { name, .. } if matches!(name.as_str(), "sin" | "cos"))
@@ -101,7 +101,7 @@ proptest! {
             .target(SimplificationTarget::Compilation);
         prop_assert_eq!(&simplify(&program, &bare), &bare);
         let positive = Add::add(&bare, offset);
-        let third = Expr::number(Number::from_rational(RationalType::new(1, 3)));
+        let third = Expr::number(Number::from_rational(RationalType::new(1, 3).expect("valid rational")));
         prop_assert_eq!(simplify(&program, &positive.pow(third)), positive.cbrt());
         let approximate = bare.pow(Number::from_float(1.0 / 3.0));
         prop_assert_eq!(simplify(&program, &approximate), approximate);
@@ -159,7 +159,9 @@ fn a_compilation_step_selects_native_intrinsics() {
         (Add::add(x.exp_m1(), 1), x.exp()),
         (Div::div(x.exp().sin(), x.exp()), x.exp().sinc()),
         (
-            Add::add(x.abs(), 1).pow(Expr::number(Number::from_rational(RationalType::new(1, 3)))),
+            Add::add(x.abs(), 1).pow(Expr::number(Number::from_rational(
+                RationalType::new(1, 3).expect("valid rational"),
+            ))),
             Add::add(x.abs(), 1).cbrt(),
         ),
         (x.abs().exp_m1().ln_1p(), x.abs()),

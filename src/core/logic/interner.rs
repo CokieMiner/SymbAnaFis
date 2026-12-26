@@ -20,7 +20,7 @@ use alloc::{
 };
 
 use crate::{
-    collections::HashTable,
+    collections::{HashTable, TableEntry},
     sync::{CachePadded, Mutex},
 };
 
@@ -39,32 +39,6 @@ type Entry<Value> = (u64, Weak<Value>);
 #[derive(Debug)]
 pub struct Interner<Value: ?Sized> {
     shards: [CachePadded<Mutex<HashTable<Entry<Value>>>>; SHARDS],
-}
-
-impl<Value: ?Sized> Interner<Value> {
-    /// Select a shard from fingerprint bits 32 to 35. The table uses the low
-    /// bits for bucket positions and the top seven bits for control tags.
-    #[inline]
-    fn shard(&self, hash: u64) -> &Mutex<HashTable<Entry<Value>>> {
-        // SAFETY: a remainder modulo `SHARDS` indexes one of the shards.
-        unsafe {
-            self.shards
-                .get_unchecked(usize::from(hash.to_le_bytes()[4]) % SHARDS)
-        }
-    }
-
-    fn shrink_if_sparse(table: &mut HashTable<Entry<Value>>) {
-        if table.is_empty() && table.capacity() > MIN_SHRINK_CAPACITY {
-            *table = HashTable::new();
-        } else if table.capacity() > MIN_SHRINK_CAPACITY
-            && table.len().saturating_mul(4) < table.capacity()
-        {
-            // Shrinking only after the load falls below one quarter and capacity
-            // exceeds `MIN_SHRINK_CAPACITY` keeps total rehashing work linear
-            // while avoiding churn on small warm shards.
-            table.shrink_to_fit(|(stored, _)| *stored);
-        }
-    }
 }
 
 impl<Value: ?Sized + Hash + Eq> Interner<Value> {
@@ -98,25 +72,37 @@ impl<Value: ?Sized + Hash + Eq> Interner<Value> {
         let mut rejected = Vec::new();
         let mut table = self.shard(hash).lock();
         let mut found = None;
-        // The probe stops at the first live matching value; it upgrades each
-        // colliding candidate once and keeps non-matching ones for release.
-        table.find(hash, |(stored, entry)| {
-            if *stored != hash {
-                return false;
-            }
-            let Some(candidate) = entry.upgrade() else {
-                return false;
-            };
-            if matches(&candidate, &input) {
-                found = Some(candidate);
-                return true;
-            }
-            rejected.push(candidate);
-            false
-        });
+        // Single probe for both lookup and miss insertion: upgrades each
+        // colliding candidate once and keeps non-matching ones for release
+        // after the shard lock drops.
+        let entry = table.entry(
+            hash,
+            |(stored, slot)| {
+                if *stored != hash {
+                    return false;
+                }
+                let Some(candidate) = slot.upgrade() else {
+                    return false;
+                };
+                if matches(&candidate, &input) {
+                    found = Some(candidate);
+                    return true;
+                }
+                rejected.push(candidate);
+                false
+            },
+            |(stored, _)| *stored,
+        );
         let selected = found.unwrap_or_else(|| {
             let fresh = Arc::new(build(input));
-            table.insert_unique(hash, (hash, Arc::downgrade(&fresh)), |(stored, _)| *stored);
+            match entry {
+                TableEntry::Vacant(vacant) => {
+                    vacant.insert((hash, Arc::downgrade(&fresh)));
+                }
+                TableEntry::Occupied(occupied) => {
+                    *occupied.into_mut() = (hash, Arc::downgrade(&fresh));
+                }
+            }
             fresh
         });
         drop(table);
@@ -154,5 +140,31 @@ impl<Value: ?Sized + Hash + Eq> Interner<Value> {
     /// Hash a value with the fixed seed shared by every index.
     pub fn fingerprint<Key: ?Sized + Hash>(value: &Key) -> u64 {
         FixedState::with_seed(0).hash_one(value)
+    }
+}
+
+impl<Value: ?Sized> Interner<Value> {
+    /// Select a shard from fingerprint bits 32 to 35. The table uses the low
+    /// bits for bucket positions and the top seven bits for control tags.
+    #[inline]
+    fn shard(&self, hash: u64) -> &Mutex<HashTable<Entry<Value>>> {
+        // SAFETY: a remainder modulo `SHARDS` indexes one of the shards.
+        unsafe {
+            self.shards
+                .get_unchecked(usize::from(hash.to_le_bytes()[4]) % SHARDS)
+        }
+    }
+
+    fn shrink_if_sparse(table: &mut HashTable<Entry<Value>>) {
+        if table.is_empty() && table.capacity() > MIN_SHRINK_CAPACITY {
+            *table = HashTable::new();
+        } else if table.capacity() > MIN_SHRINK_CAPACITY
+            && table.len().saturating_mul(4) < table.capacity()
+        {
+            // Shrinking only after the load falls below one quarter and capacity
+            // exceeds `MIN_SHRINK_CAPACITY` keeps total rehashing work linear
+            // while avoiding churn on small warm shards.
+            table.shrink_to_fit(|(stored, _)| *stored);
+        }
     }
 }

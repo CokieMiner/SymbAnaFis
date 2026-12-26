@@ -7,6 +7,7 @@
 
 use core::{
     cmp::Ordering,
+    iter::once,
     mem::replace,
     ptr::null_mut,
     sync::atomic::{
@@ -36,116 +37,18 @@ type PowerCache = [(u32, u32, Option<Expr>); POWER_CACHE_SLOTS];
 #[derive(Debug, Default)]
 pub struct Projection(AtomicPtr<Vec<Expr>>);
 
-/// Factor representation for ordering monomials in `scalar_terms`.
-trait ScalarFactor: Copy + Ord {
-    fn encode(position: u32, exponent: u32) -> Self;
-    fn decode(self) -> (u32, u32);
-}
-
-impl ScalarFactor for u64 {
-    #[inline]
-    fn encode(position: u32, exponent: u32) -> Self {
-        if exponent == 1 {
-            Self::from(position)
-        } else {
-            (1_u64 << 63) | (Self::from(position) << 32) | Self::from(exponent)
-        }
-    }
-
-    #[inline]
-    fn decode(self) -> (u32, u32) {
-        if (self >> 63) == 0 {
-            (u32::try_from(self & 0x7FFF_FFFF).unwrap_or(0), 1)
-        } else {
-            (
-                u32::try_from((self >> 32) & 0x7FFF_FFFF).unwrap_or(0),
-                u32::try_from(self & 0xFFFF_FFFF).unwrap_or(1),
-            )
-        }
-    }
-}
-
-impl ScalarFactor for (bool, u32, u32) {
-    #[inline]
-    fn encode(position: u32, exponent: u32) -> Self {
-        (exponent > 1, position, exponent)
-    }
-
-    #[inline]
-    fn decode(self) -> (u32, u32) {
-        (self.1, self.2)
-    }
-}
-
-/// Materialize `base^exponent` for `position`, caching `exponent > 1` on the stack.
-#[inline]
-#[expect(
-    clippy::as_conversions,
-    reason = "stored base positions and exponents widen losslessly to `usize` for indexing and hashing"
-)]
-fn cached_power(bases: &[Expr], position: u32, exponent: u32, cache: &mut PowerCache) -> Expr {
-    if exponent == 1 {
-        // SAFETY: `position` is a stored base position indexing `bases`.
-        return unsafe { bases.get_unchecked(position as usize) }.clone();
-    }
-    let slot = ((position as usize).wrapping_mul(31) ^ (exponent as usize).wrapping_mul(13))
-        & POWER_CACHE_MASK;
-    // SAFETY: `slot` is masked by `POWER_CACHE_MASK` below `POWER_CACHE_SLOTS`.
-    let entry = unsafe { cache.get_unchecked_mut(slot) };
-    if entry.0 == position
-        && entry.1 == exponent
-        && let Some(cached) = &entry.2
-    {
-        return cached.clone();
-    }
-    // SAFETY: `position` is a stored base position indexing `bases`.
-    let base = unsafe { bases.get_unchecked(position as usize) }.clone();
-    let built = Node::normalize_power(base, Expr::number(i64::from(exponent)));
-    *entry = (position, exponent, Some(built.clone()));
-    built
-}
-
 /// A stored monomial with the facts that order its product.
-struct Key<'storage, Factor> {
+struct Key<'storage> {
     kind: u8,
     /// Whether the literal is a factor: it is not the unit, or it is the whole term.
     literal: bool,
     count: usize,
     coefficient: &'storage Expr,
     /// The first factor (valid whenever `count > usize::from(literal)`).
-    first_factor: Factor,
+    first_factor: u64,
     /// The remaining factors after `first_factor`, leaves to the first power
     /// followed by raised leaves.
-    rest_factors: &'storage [Factor],
-}
-
-fn compare_keys<Factor: ScalarFactor>(left: &Key<'_, Factor>, right: &Key<'_, Factor>) -> Ordering {
-    left.kind.cmp(&right.kind).then_with(|| {
-        if left.kind != Node::PRODUCT_RANK {
-            // One factor: a literal, a leaf, or a raised leaf.
-            return if left.count == usize::from(left.literal) {
-                Node::compare(left.coefficient, right.coefficient)
-            } else {
-                left.first_factor.cmp(&right.first_factor)
-            };
-        }
-        left.count.cmp(&right.count).then_with(|| {
-            // Equal literals share one interned node.
-            match (left.literal, right.literal) {
-                (true, true) if left.coefficient != right.coefficient => {
-                    Node::compare(left.coefficient, right.coefficient)
-                }
-                (true, false) => Ordering::Less,
-                (false, true) => Ordering::Greater,
-                (true | false, _) => Ordering::Equal,
-            }
-            .then_with(|| {
-                left.first_factor
-                    .cmp(&right.first_factor)
-                    .then_with(|| left.rest_factors.cmp(right.rest_factors))
-            })
-        })
-    })
+    rest_factors: &'storage [u64],
 }
 
 impl Polynomial {
@@ -154,12 +57,10 @@ impl Polynomial {
     pub fn projected(&self) -> &[Expr] {
         let mut published = self.projection.0.load(Acquire);
         if published.is_null() {
-            let terms = if self.simple_bases {
-                if u32::try_from(self.bases.len()).is_ok_and(|len| len <= 0x8000_0000) {
-                    self.scalar_terms::<u64>()
-                } else {
-                    self.scalar_terms::<(bool, u32, u32)>()
-                }
+            let terms = if self.simple_bases
+                && u32::try_from(self.bases.len()).is_ok_and(|len| len <= 0x8000_0000)
+            {
+                self.scalar_terms()
             } else {
                 let mut power_cache: PowerCache = [const { (0, 0, None) }; POWER_CACHE_SLOTS];
                 let mut terms: Vec<_> = self
@@ -215,11 +116,12 @@ impl Polynomial {
     /// order. A product of one factor is that factor. The terms are ordered as
     /// [`Node::compare`] orders these products: by node kind, then factor
     /// count, then factor by factor.
+    #[inline(never)]
     #[expect(
         clippy::as_conversions,
         reason = "stored base positions are `u32` and widen losslessly to indices of the base table"
     )]
-    fn scalar_terms<Factor: ScalarFactor>(&self) -> Vec<Expr> {
+    fn scalar_terms(&self) -> Vec<Expr> {
         let mut order = Vec::with_capacity(self.powers.len());
         for (_, powers) in self.terms() {
             order.extend(
@@ -227,11 +129,16 @@ impl Polynomial {
                     .iter()
                     .filter(|power| power.1 == 1)
                     .chain(powers.iter().filter(|power| power.1 > 1))
-                    .map(|&(position, exponent)| Factor::encode(position, exponent)),
+                    .map(|&(position, exponent)| {
+                        if exponent == 1 {
+                            u64::from(position)
+                        } else {
+                            (1_u64 << 63) | (u64::from(position) << 32) | u64::from(exponent)
+                        }
+                    }),
             );
         }
         let mut rest = order.as_slice();
-        let dummy = Factor::encode(0, 1);
         let mut keys: Vec<_> = self
             .terms()
             .map(|(coefficient, powers)| {
@@ -241,7 +148,7 @@ impl Polynomial {
                 rest = tail;
                 let (first_factor, rest_factors) = factors
                     .split_first()
-                    .map_or((dummy, [].as_slice()), |(&first, tail_factors)| {
+                    .map_or((0_u64, [].as_slice()), |(&first, tail_factors)| {
                         (first, tail_factors)
                     });
                 let unit = coefficient.is_exact_one();
@@ -277,15 +184,15 @@ impl Polynomial {
                     factors.push(key.coefficient.clone());
                 }
                 if key.count > usize::from(key.literal) {
-                    let (first_pos, first_exp) = key.first_factor.decode();
-                    factors.push(cached_power(
-                        &self.bases,
-                        first_pos,
-                        first_exp,
-                        &mut power_cache,
-                    ));
-                    for &factor in key.rest_factors {
-                        let (position, exponent) = factor.decode();
+                    for &factor in once(&key.first_factor).chain(key.rest_factors) {
+                        let (position, exponent) = if (factor >> 63) == 0 {
+                            (u32::try_from(factor & 0x7FFF_FFFF).unwrap_or(0), 1)
+                        } else {
+                            (
+                                u32::try_from((factor >> 32) & 0x7FFF_FFFF).unwrap_or(0),
+                                u32::try_from(factor & 0xFFFF_FFFF).unwrap_or(1),
+                            )
+                        };
                         factors.push(cached_power(
                             &self.bases,
                             position,
@@ -314,4 +221,61 @@ impl Drop for Projection {
     fn drop(&mut self) {
         drop(self.take());
     }
+}
+
+fn compare_keys(left: &Key<'_>, right: &Key<'_>) -> Ordering {
+    left.kind.cmp(&right.kind).then_with(|| {
+        if left.kind != Node::PRODUCT_RANK {
+            // One factor: a literal, a leaf, or a raised leaf.
+            return if left.count == usize::from(left.literal) {
+                Node::compare(left.coefficient, right.coefficient)
+            } else {
+                left.first_factor.cmp(&right.first_factor)
+            };
+        }
+        left.count.cmp(&right.count).then_with(|| {
+            // Equal literals share one interned node.
+            match (left.literal, right.literal) {
+                (true, true) if left.coefficient != right.coefficient => {
+                    Node::compare(left.coefficient, right.coefficient)
+                }
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (true | false, _) => Ordering::Equal,
+            }
+            .then_with(|| {
+                left.first_factor
+                    .cmp(&right.first_factor)
+                    .then_with(|| left.rest_factors.cmp(right.rest_factors))
+            })
+        })
+    })
+}
+
+/// Materialize `base^exponent` for `position`, caching `exponent > 1` on the stack.
+#[inline]
+#[expect(
+    clippy::as_conversions,
+    reason = "stored base positions and exponents widen losslessly to `usize` for indexing and hashing"
+)]
+fn cached_power(bases: &[Expr], position: u32, exponent: u32, cache: &mut PowerCache) -> Expr {
+    if exponent == 1 {
+        // SAFETY: `position` is a stored base position indexing `bases`.
+        return unsafe { bases.get_unchecked(position as usize) }.clone();
+    }
+    let slot = ((position as usize).wrapping_mul(31) ^ (exponent as usize).wrapping_mul(13))
+        & POWER_CACHE_MASK;
+    // SAFETY: `slot` is masked by `POWER_CACHE_MASK` below `POWER_CACHE_SLOTS`.
+    let entry = unsafe { cache.get_unchecked_mut(slot) };
+    if entry.0 == position
+        && entry.1 == exponent
+        && let Some(cached) = &entry.2
+    {
+        return cached.clone();
+    }
+    // SAFETY: `position` is a stored base position indexing `bases`.
+    let base = unsafe { bases.get_unchecked(position as usize) }.clone();
+    let built = Node::normalize_power(base, Expr::number(i64::from(exponent)));
+    *entry = (position, exponent, Some(built.clone()));
+    built
 }

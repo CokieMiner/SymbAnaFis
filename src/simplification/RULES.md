@@ -80,11 +80,13 @@ Sparse polynomial cancellation uses exact rational coefficients and opaque share
 expression indeterminates. Positive exact `u32` powers, sums, products, and
 division by nonzero exact scalar coefficients form the polynomial grammar.
 General functions and nonpolynomial expressions remain indivisible atoms.
-Gauss's lemma, recursive coefficient contents, and primitive pseudo-remainder
-sequences compute a multivariate GCD using an explicit continuation stack.
-Every content removal and both final quotients are certified by exact division.
-An uncertified candidate is discarded. A shared work budget bounds conversion,
-term products, and remainder steps across the algebraic pass.
+After monomial deflation, a multivariate GCD is reconstructed over 50-bit prime
+fields from `NTTAnaFis` (dense univariate fast path, Brown's dense outer
+interpolation with Zippel's sparse inner interpolation, and Chinese remaindering
+over up to two primes). Every candidate divisor and both final cofactors are
+certified by exact trial division; an uncertified candidate is discarded. A
+shared work budget bounds conversion, term products, and modular work across
+the algebraic pass.
 
 Native exact integer exponent arithmetic is checked. Overflow retains explicit
 powers. Approximate and complex literal exponents are not reassociated by power

@@ -462,6 +462,10 @@ impl CovarianceMatrix {
                 Expr::sum(terms)
             }
             Storage::Dense { entries, dimension } => {
+                let dim = *dimension;
+                if dim == 0 {
+                    return self.zero.clone();
+                }
                 let count = sensitivities.len();
                 // A dense matrix contributes at most one term per upper-triangle
                 // pair; a mixed-representation pair contributes two, and the
@@ -474,48 +478,53 @@ impl CovarianceMatrix {
                 let two = Expr::number(2);
                 for (index, (first, row)) in sensitivities
                     .iter()
-                    .zip(entries.chunks_exact(*dimension))
+                    .zip(entries.chunks_exact(dim))
                     .enumerate()
                 {
                     // The upper triangle of this row, the sensitivities it
-                    // multiplies, and the transposed entries of the rows below,
-                    // all split at the diagonal in one step.
-                    let (Some(rest), Some(tail), Some(column)) = (
+                    // multiplies, and the transposed entry cursor walking down
+                    // column `index` by `dim` without strided division.
+                    let (Some(rest), Some(tail), Some(mut mirror_index)) = (
                         sensitivities.get(index..),
                         row.get(index..),
-                        entries.get(index..),
+                        index
+                            .checked_mul(dim)
+                            .and_then(|base| base.checked_add(index)),
                     ) else {
                         continue;
                     };
-                    for (offset, ((second, covariance), mirror)) in rest
-                        .iter()
-                        .zip(tail)
-                        .zip(column.iter().step_by(*dimension).skip(index))
-                        .enumerate()
-                    {
+                    for (offset, (second, covariance)) in rest.iter().zip(tail).enumerate() {
+                        let Some(mirror) = entries.get(mirror_index) else {
+                            break;
+                        };
                         // Every diagonal retains its sensitivity's exclusions.
                         if offset == 0 {
                             terms.push(Self::term(*first, *second, covariance, None));
-                            continue;
+                        } else {
+                            // A pair whose entries are the same canonical node
+                            // is one term carrying the symmetric factor of two.
+                            // A pair that is only numerically equal keeps both
+                            // entries, so neither representation's tier is
+                            // dropped. An exact off-diagonal zero adds no
+                            // further domain; an approximate zero remains to
+                            // retain its numeric tier.
+                            let doubled = mirror == covariance;
+                            if covariance != &self.zero {
+                                terms.push(Self::term(
+                                    *first,
+                                    *second,
+                                    covariance,
+                                    doubled.then_some(&two),
+                                ));
+                            }
+                            if !doubled && mirror != &self.zero {
+                                terms.push(Self::term(*second, *first, mirror, None));
+                            }
                         }
-                        // A pair whose entries are the same canonical node is
-                        // one term carrying the symmetric factor of two. A pair
-                        // that is only numerically equal keeps both entries, so
-                        // neither representation's tier is dropped. An exact
-                        // off-diagonal zero adds no further domain; an
-                        // approximate zero remains to retain its numeric tier.
-                        let doubled = mirror == covariance;
-                        if covariance != &self.zero {
-                            terms.push(Self::term(
-                                *first,
-                                *second,
-                                covariance,
-                                doubled.then_some(&two),
-                            ));
-                        }
-                        if !doubled && mirror != &self.zero {
-                            terms.push(Self::term(*second, *first, mirror, None));
-                        }
+                        let Some(next) = mirror_index.checked_add(dim) else {
+                            break;
+                        };
+                        mirror_index = next;
                     }
                 }
                 Expr::sum(terms)
@@ -532,6 +541,9 @@ impl CovarianceMatrix {
         dimension: usize,
         sensitivities: &[Sensitivity<'_>],
     ) -> Expr {
+        if dimension == 0 {
+            return Expr::number(0);
+        }
         let mut squares = Vec::with_capacity(dimension);
         for column in columns.chunks_exact(dimension) {
             let products = column
