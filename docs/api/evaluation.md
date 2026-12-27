@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     ])?;
     assert_eq!(exact, Number::from_int(5) / Number::from_int(3));
 
-    let approximate = expression.evaluate([(x, 2.0), (y, 1.0)])?;
+    let approximate = expression.evaluate([(x, 2.0_f64), (y, 1.0_f64)])?;
     assert!((approximate - 5.0 / 3.0).abs() < 1.0e-15);
     Ok(())
 }
@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     let root = x.to_expr().sqrt();
     let value = root.evaluate([(x, Number::from_int(-4))])?;
     assert_eq!(value, Number::from_complex(Number::zero(), Number::from_int(2)));
-    assert!(root.evaluate([(x, -4.0)])?.is_nan());
+    assert!(root.evaluate([(x, -4.0_f64)])?.is_nan());
     Ok(())
 }
 ```
