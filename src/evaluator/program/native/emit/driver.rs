@@ -56,7 +56,7 @@ impl NativeEmitter {
 
     /// Compile a real floating-point `program` into a multi-lane SIMD batch kernel,
     /// returning `(buffer, entry_offset)`.
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", test))]
     pub fn compile_vector<Value, B: ArchBackend>(
         program: &ProgramData<Value>,
         precision: FloatPrecision,

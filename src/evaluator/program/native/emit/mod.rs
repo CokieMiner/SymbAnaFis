@@ -1,9 +1,11 @@
 //! Architecture-independent liveness analysis, Belady register allocation,
 //! and native machine-code lowering.
 
+#[cfg(target_arch = "x86_64")]
+use super::FusedMemOperand;
 use super::{
-    ArchBackend, Combine, FloatPrecision, Fold, Fused, FusedMemOperand, HwReg, InlineBinary,
-    InlineUnary, Instruction, NativeLayout, Operation, ProgramData, Trampolines,
+    ArchBackend, Combine, FloatPrecision, Fold, Fused, HwReg, InlineBinary, InlineUnary,
+    Instruction, NativeLayout, Operation, ProgramData, Trampolines,
 };
 
 use complex::ComplexEmitter;

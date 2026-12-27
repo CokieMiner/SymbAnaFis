@@ -32,7 +32,9 @@ fn native_compilation_returns_unavailable_without_jit_backend() {
 mod host {
     use core::ptr::eq;
 
-    use alloc::{boxed::Box, format, vec, vec::Vec};
+    #[cfg(target_arch = "x86_64")]
+    use alloc::boxed::Box;
+    use alloc::{format, vec, vec::Vec};
 
     use num_anafis::Complex;
 

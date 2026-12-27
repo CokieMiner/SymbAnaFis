@@ -27,7 +27,7 @@ use super::{
 
 #[cfg(all(native_jit_host, not(test), target_arch = "aarch64"))]
 use arch::AArch64Backend;
-#[cfg(native_jit_host)]
+#[cfg(all(native_jit_host, target_arch = "x86_64"))]
 use arch::FusedMemOperand;
 #[cfg(all(native_jit_host, not(test), target_arch = "riscv64"))]
 use arch::Riscv64Backend;

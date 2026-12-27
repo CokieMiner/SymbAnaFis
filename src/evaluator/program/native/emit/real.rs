@@ -4,9 +4,10 @@ use alloc::vec::Vec;
 
 use crate::errors::EvalError;
 
+#[cfg(target_arch = "x86_64")]
+use super::FusedMemOperand;
 use super::{
-    ArchBackend, Combine, Fold, Fused, FusedMemOperand, HwReg, Instruction, Operation, ProgramData,
-    RealEmitter,
+    ArchBackend, Combine, Fold, Fused, HwReg, Instruction, Operation, ProgramData, RealEmitter,
 };
 
 impl<B: ArchBackend> RealEmitter<'_, B> {
@@ -194,6 +195,7 @@ impl<B: ArchBackend> RealEmitter<'_, B> {
         let next_b = self.pop_use_next();
         let next_c = self.pop_use_next();
 
+        #[cfg(target_arch = "x86_64")]
         if self.backend.supports_fused_mem() {
             let fold_c = c != a && c != b && self.can_fold_mem(c, next_c);
             let fold_b = !fold_c && b != a && b != c && self.can_fold_mem(b, next_b);
@@ -302,6 +304,7 @@ impl<B: ArchBackend> RealEmitter<'_, B> {
             let next_l = self.pop_use_next();
             let next_r = self.pop_use_next();
             if fuse_dot {
+                #[cfg(target_arch = "x86_64")]
                 if self.backend.supports_fused_mem()
                     && let Some(((reg_op, reg_next), (mem_op, mem_next))) =
                         self.pick_mem_operand([lhs, rhs], [next_l, next_r], true)

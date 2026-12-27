@@ -13,14 +13,14 @@ use crate::errors::EvalError;
 
 #[cfg(target_arch = "aarch64")]
 use super::AArch64Backend;
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-use super::FloatPrecision;
 #[cfg(target_arch = "x86_64")]
 use super::X86_64Backend;
 use super::{
-    BatchTarget, EvaluationValue, ExecutableBuffer, NativeEmitter, NativeKernel, NativeLayout,
-    ProgramData, SlotEntry, Trampolines, Workspace,
+    BatchTarget, EvaluationValue, ExecutableBuffer, NativeKernel, NativeLayout, ProgramData,
+    SlotEntry, Workspace,
 };
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+use super::{FloatPrecision, NativeEmitter, Trampolines};
 
 pub struct BatchKernel<Value> {
     _buffer: Arc<ExecutableBuffer>,

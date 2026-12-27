@@ -12,7 +12,9 @@ mod x86_64;
 
 #[cfg(any(target_arch = "aarch64", test))]
 pub use aarch64::AArch64Backend;
-pub use backend::{ArchBackend, FloatPrecision, FusedMemOperand, HwReg};
+#[cfg(target_arch = "x86_64")]
+pub use backend::FusedMemOperand;
+pub use backend::{ArchBackend, FloatPrecision, HwReg};
 #[cfg(any(target_arch = "riscv64", test))]
 pub use riscv64::Riscv64Backend;
 #[cfg(target_arch = "x86_64")]

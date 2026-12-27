@@ -34,6 +34,7 @@ pub enum FloatPrecision {
 }
 
 /// Fused multiply-add operand layout when one operand is folded directly from memory.
+#[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy, Debug)]
 pub enum FusedMemOperand {
     /// `dst = ±(lhs * rhs) ± [regs + addend_offset]`
@@ -87,6 +88,7 @@ pub trait ArchBackend {
     }
 
     /// Whether fused operations can read one operand directly from memory.
+    #[cfg(target_arch = "x86_64")]
     fn supports_fused_mem(&self) -> bool {
         false
     }
@@ -188,6 +190,7 @@ pub trait ArchBackend {
         operands: [HwReg; 3],
     );
 
+    #[cfg(target_arch = "x86_64")]
     fn emit_fused_mem(
         &mut self,
         _buf: &mut Vec<u8>,
