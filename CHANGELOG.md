@@ -8,12 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## Index
-- [0.9.0](#090---2026-12-26)
+- [0.9.0](#090---2026-12-27)
 - [Historical Archive (v0.4.0 – v0.8.1)](docs/CHANGELOG_ARCHIVE.md)
 
 ---
 
-## [0.9.0] - 2026-12-26
+## [0.9.0] - 2026-12-27
 
 Version 0.9.0 is a ground-up redesign of `symb_anafis` focused on high performance, immutable DAG semantics, exact rational arithmetic via `NumAnaFis`, a single canonical owning-type API, and aligned Rust and Python bindings.
 

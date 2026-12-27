@@ -10,6 +10,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_LTO: "true"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+  CARGO_PROFILE_RELEASE_STRIP: "true"
 
 jobs:
   verify:
@@ -18,47 +21,93 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
 
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Check tag matches package version
+      - name: Check tag matches package versions
         run: |
-          version=$(cargo metadata --format-version 1 --no-deps \
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version=$(cargo metadata --format-version 1 --no-deps \
             | jq -r '.packages[] | select(.name == "symb_anafis") | .version')
-          test "${GITHUB_REF_NAME#v}" = "$version"
+          py_version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "$tag_version" = "$cargo_version"
+          test "$tag_version" = "$py_version"
 
-      - name: Format, audit, clippy, and tests
+      - name: Format, audit, clippy, docs, and tests
+        env:
+          RUSTDOCFLAGS: -D warnings
         run: |
-          cargo fmt -p symb_anafis -p symb_anafis_python --check
-          python3 SymbAnaFis/tools/audit.py
-          cargo clippy -p symb_anafis --all-targets --all-features -- -D warnings
-          cargo clippy -p symb_anafis --lib --no-default-features -- -D warnings
-          cargo test -p symb_anafis --all-targets --all-features
-          cargo test -p symb_anafis --doc --all-features
+          cargo fmt --check
+          cargo fmt --manifest-path bindings/python/Cargo.toml --check
+          python3 tools/audit.py
+          cargo clippy --all-targets --all-features -- -D warnings
+          cargo clippy --lib --no-default-features -- -D warnings
+          cargo clippy --manifest-path bindings/python/Cargo.toml --all-targets -- -D warnings
+          cargo check --lib --no-default-features --target wasm32-unknown-unknown
+          cargo doc --no-deps --all-features
+          cargo test --lib --no-default-features
+          cargo test --all-targets --all-features
+          cargo test --doc --all-features
 
-  # Build wheels for x86_64 platforms
-  build-x86:
+  # Build manylinux wheels for Linux x86_64 and ARM64 (all CPython versions in the container)
+  build-linux:
     needs: [verify]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-latest, macos-15-intel]
+        include:
+          - os: ubuntu-26.04
+            target: x86_64
+          - os: ubuntu-26.04-arm
+            target: aarch64
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build wheels (Linux ${{ matrix.target }})
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          command: build
+          args: --release --out dist --find-interpreter --strip
+          manylinux: auto
+          rust-toolchain: stable
+          maturin-version: latest
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: dist
+
+      - name: Verify wheel integrity
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          test ${#wheels[@]} -gt 0
+          for whl in "${wheels[@]}"; do
+            python3 -m zipfile -t "$whl" && echo "✓ $whl is valid"
+          done
+
+  # Build wheels for Windows x86_64
+  build-windows:
+    needs: [verify]
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
 
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
@@ -67,126 +116,70 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Build wheels
+      - name: Build wheels (Windows)
         uses: PyO3/maturin-action@v1
         with:
-          working-directory: SymbAnaFis
           command: build
-          args: --release --out dist
+          args: --release --out dist --strip
+          maturin-version: latest
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-${{ matrix.python-version }}
+          path: dist
+
+      - name: Verify wheel integrity
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          test ${#wheels[@]} -gt 0
+          for whl in "${wheels[@]}"; do
+            python -m zipfile -t "$whl" && echo "✓ $whl is valid"
+          done
+
+  # Build wheels for macOS ARM64 (Apple Silicon) and Intel x86_64
+  build-macos:
+    needs: [verify]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build wheels (${{ matrix.os }})
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --out dist --strip
           maturin-version: latest
 
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.python-version }}
-          path: SymbAnaFis/dist
+          path: dist
 
       - name: Verify wheel integrity
         shell: bash
         run: |
-          python -m pip install wheel
-          for whl in SymbAnaFis/dist/*.whl; do
-            if [ -f "$whl" ]; then
-              python -m wheel unpack "$whl" -d /tmp/wheel_check && echo "✓ $whl is valid"
-              rm -rf /tmp/wheel_check/*
-            fi
-          done
-
-  # Build wheels for Linux ARM64
-  build-linux-arm:
-    needs: [verify]
-    runs-on: ubuntu-26.04-arm
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
-
-      - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Build wheels (Linux ARM64)
-        uses: PyO3/maturin-action@v1
-        with:
-          working-directory: SymbAnaFis
-          command: build
-          args: --release --out dist
-          maturin-version: latest
-
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheels-linux-arm64-${{ matrix.python-version }}
-          path: SymbAnaFis/dist
-
-      - name: Verify wheel integrity
-        shell: bash
-        run: |
-          python -m pip install wheel
-          for whl in SymbAnaFis/dist/*.whl; do
-            if [ -f "$whl" ]; then
-              python -m wheel unpack "$whl" -d /tmp/wheel_check && echo "✓ $whl is valid"
-              rm -rf /tmp/wheel_check/*
-            fi
-          done
-
-  # Build wheels for macOS ARM64 (Apple Silicon)
-  build-macos-arm:
-    needs: [verify]
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
-
-      - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Build wheels (macOS ARM64)
-        uses: PyO3/maturin-action@v1
-        with:
-          working-directory: SymbAnaFis
-          target: aarch64-apple-darwin
-          command: build
-          args: --release --out dist
-          maturin-version: latest
-
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheels-macos-arm64-${{ matrix.python-version }}
-          path: SymbAnaFis/dist
-
-      - name: Verify wheel integrity
-        shell: bash
-        run: |
-          python -m pip install wheel
-          for whl in SymbAnaFis/dist/*.whl; do
-            if [ -f "$whl" ]; then
-              python -m wheel unpack "$whl" -d /tmp/wheel_check && echo "✓ $whl is valid"
-              rm -rf /tmp/wheel_check/*
-            fi
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          test ${#wheels[@]} -gt 0
+          for whl in "${wheels[@]}"; do
+            python -m zipfile -t "$whl" && echo "✓ $whl is valid"
           done
 
   # Build source distribution (sdist)
@@ -195,9 +188,6 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
 
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
@@ -205,7 +195,6 @@ jobs:
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
-          working-directory: SymbAnaFis
           command: sdist
           args: --out dist
           maturin-version: latest
@@ -214,11 +203,11 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: sdist
-          path: SymbAnaFis/dist/*.tar.gz
+          path: dist/*.tar.gz
 
   # Publish to PyPI
   publish:
-    needs: [build-x86, build-linux-arm, build-macos-arm, build-sdist]
+    needs: [build-linux, build-windows, build-macos, build-sdist]
     runs-on: ubuntu-26.04
     if: startsWith(github.ref, 'refs/tags/')
 
@@ -249,20 +238,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
-          path: SymbAnaFis
-      - uses: ./SymbAnaFis/.github/actions/workspace
 
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Publish to crates.io
-        run: cargo publish -p symb_anafis
+        run: cargo publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   # Create GitHub Release with artifacts
   github-release:
-    needs: [build-x86, build-linux-arm, build-macos-arm, build-sdist]
+    needs: [build-linux, build-windows, build-macos, build-sdist]
     runs-on: ubuntu-26.04
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
