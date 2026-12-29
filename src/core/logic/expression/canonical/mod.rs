@@ -6,6 +6,7 @@ use super::{
 };
 
 mod constructors;
+mod factors;
 mod identity;
 mod normalize;
 mod operators;

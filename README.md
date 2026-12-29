@@ -275,7 +275,7 @@ and pointer-width atomics.
   title        = {SymbAnaFis: High-performance symbolic mathematics},
   year         = {2026},
   url          = {https://github.com/CokieMiner/SymbAnaFis},
-  version      = {0.9.0}
+  version      = {0.9.1}
 }
 ```
 

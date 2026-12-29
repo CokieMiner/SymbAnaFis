@@ -1,7 +1,7 @@
 //! One-off evaluation, shared-node visits, and backend agreement.
 
 use core::{
-    ops::{Add, Mul},
+    ops::{Add, Mul, Neg},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -75,6 +75,52 @@ fn direct_errors_use_symbol_identity_and_reject_duplicate_bindings() {
         Expr::i().evaluate::<f64>([]),
         Err(EvalError::UnsupportedLiteral { .. })
     ));
+}
+
+/// An exact result beyond the backend promotes to the float tier in the direct
+/// and in the compiled path; no exact operator wraps.
+#[test]
+fn exact_results_beyond_capacity_promote_instead_of_wrapping() {
+    let cases = [
+        (
+            Add::add(
+                Expr::number(Number::from_int(i64::MAX)),
+                Expr::number(Number::one()),
+            ),
+            2.0_f64.powi(63),
+        ),
+        (
+            Mul::mul(
+                Expr::number(Number::from_int(1_i64 << 62)),
+                Expr::number(Number::from_int(4)),
+            ),
+            2.0_f64.powi(64),
+        ),
+        (
+            Neg::neg(Expr::number(Number::from_int(i64::MIN))),
+            2.0_f64.powi(63),
+        ),
+    ];
+    for (expression, expected) in cases {
+        let direct: Number = expression
+            .evaluate([])
+            .expect("exact operands promote instead of declining");
+        assert_eq!(
+            direct.to_f64().to_bits(),
+            expected.to_bits(),
+            "the direct path promotes an exact result beyond capacity"
+        );
+        let program = Program::<Number>::compile(&expression, &[]).expect("compilable exact sum");
+        let mut workspace = Workspace::new();
+        let compiled: Number = program
+            .eval_with(&mut workspace, &[])
+            .expect("compiled exact operands promote");
+        assert_eq!(
+            compiled.to_f64().to_bits(),
+            expected.to_bits(),
+            "the compiled path promotes an exact result beyond capacity"
+        );
+    }
 }
 
 #[test]

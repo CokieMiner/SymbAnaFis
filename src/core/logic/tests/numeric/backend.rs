@@ -201,7 +201,12 @@ fn backend_special_cells_and_minimum_boundaries_remain_explicit() {
         "Gaussian axis signum remains exact",
     );
     let minimum = Number::from_int(i64::MIN);
-    assert_eq!(-minimum.clone(), minimum);
+    let promoted = -minimum;
+    assert_eq!(
+        promoted.to_f64().to_bits(),
+        2.0_f64.powi(63).to_bits(),
+        "an exact negation beyond capacity promotes to the float tier"
+    );
     assert!(
         matches!(
             Neg::neg(Expr::number(i64::MIN)).view(),

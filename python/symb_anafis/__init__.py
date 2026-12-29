@@ -21,7 +21,7 @@ from ._simplification import (
 from ._evaluation import Evaluator
 from ._uncertainty import CovarianceMatrix, Uncertainty
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 __all__ = [
     "Context", "CovarianceMatrix", "DomainSafety", "EvaluationError", "Evaluator",
     "Expr", "ExprView", "Function", "Number", "ParseError", "Pattern", "Properties",

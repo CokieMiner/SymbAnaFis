@@ -8,10 +8,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## Index
+- [0.9.1](#091---2026-12-29)
 - [0.9.0](#090---2026-12-27)
 - [Historical Archive (v0.4.0 – v0.8.1)](docs/CHANGELOG_ARCHIVE.md)
 
 ---
+
+## [0.9.1] - 2026-12-29
+
+Two things changed: an exact integer product too large for the integer tier now
+has a canonical form, and the numeric backend no longer wraps on overflow.
+
+### Added
+- **Canonical form for integer products that do not fit.** A product of integer
+  literals whose value exceeds `i64` is rewritten as the smallest factor times
+  the largest cofactor that both fit:
+
+  ```text
+  2^40 * 2^40          ->  262144*4611686018427387904      (2^18 * 2^62)
+  6 * 1832624140942…   ->  2*5497872422827771602
+  x * 2^80             ->  262144*4611686018427387904*x
+  2^50 * 2^50 * 2^10   ->  281474976710656*4611686018427387904  (2^48 * 2^62)
+  ```
+
+  The form depends on the value alone, not on the order the factors were built
+  in, so the same product reached along two paths prints the same way. The sign
+  goes on the smaller factor.
+- **It declines instead of guessing.** The literals stay exactly as built when
+  the product is larger than `i64::MAX` squared (`2^140`), when no pair of `i64`
+  factors exists (`2^125`: the largest cofactor `2^62` leaves `2^63` behind), or
+  when the factorisation cannot be certified. A declined split is never an
+  approximation.
+- `examples/benchmarks/python/casbench_local.py`: a local replay of the casbench
+  benches B and I, with their fixed inputs, checks and statuses. It reports 25
+  verified, 8 verified numeric, 2 unsolved and 13 unavailable cases, and no
+  wrong answer.
+
+### Changed
+- **`num_anafis` 0.2.** `Number`, `Real`, `Complex` and `Numeric` stay exact
+  while the tier can hold the result, and promote to the float tier when it
+  cannot, instead of wrapping. The expression layer keeps its exactness: an
+  overflowing product folds into one literal, splits, or stays symbolic.
+  `Real::is_exact` reports a promotion — it is the only silent coercion left,
+  and the docs now say so.
+
+### Fixed
+- `4 * 2^62` used to evaluate to `0`, and `-i64::MIN` to `i64::MIN`. Both
+  promote now, in the direct evaluator and in compiled programs.
 
 ## [0.9.0] - 2026-12-27
 

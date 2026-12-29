@@ -12,7 +12,7 @@ use core::{ptr::swap_nonoverlapping, slice::from_ref};
 
 use alloc::{vec, vec::Vec};
 
-use num_anafis::Number;
+use num_anafis::{Number, Real};
 
 use super::{Expr, MonomialStatus, Node, NumericValue};
 
@@ -423,6 +423,16 @@ impl Node {
             inputs.drain(write..prefix);
             return;
         }
+        if !sum && let Some((small, large)) = Self::split_exact_integers(literals) {
+            if let Some(slot) = literals.first_mut() {
+                *slot = Expr::number(Number::from_int(small));
+            }
+            if let Some(slot) = literals.get_mut(1) {
+                *slot = Expr::number(Number::from_int(large));
+            }
+            inputs.drain(2..prefix);
+            return;
+        }
         let buckets = Self::fold_partial_literals(
             literals
                 .iter()
@@ -435,6 +445,20 @@ impl Node {
         let mut replacements = buckets.into_iter();
         let write = Self::compact_finite_prefix(literals, || replacements.next());
         inputs.drain(write..prefix);
+    }
+
+    /// The canonical two-factor split of the integer literals, or `None` when a
+    /// literal is not a nonzero integer or their product fits the exact tier.
+    fn split_exact_integers(literals: &[Expr]) -> Option<(i64, i64)> {
+        let mut values = Vec::with_capacity(literals.len());
+        for literal in literals {
+            let (real, imaginary) = literal.literal()?.value().components();
+            let (Real::Int(integer), Real::Int(0)) = (real, imaginary) else {
+                return None;
+            };
+            values.push(*integer);
+        }
+        Self::split_exact_product(&values)
     }
 
     fn compact_finite_prefix(
