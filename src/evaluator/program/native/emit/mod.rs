@@ -9,8 +9,6 @@ use super::{
 };
 
 use complex::ComplexEmitter;
-#[cfg(not(test))]
-use liveness::LivenessPlan;
 use regalloc::RealEmitter;
 
 mod calls;
@@ -21,5 +19,4 @@ mod real;
 mod regalloc;
 
 pub use driver::NativeEmitter;
-#[cfg(test)]
 pub use liveness::LivenessPlan;
